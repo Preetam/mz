@@ -55,7 +55,27 @@ func (m *machine) sequence(xs []expr, e *env) any {
 	return v
 }
 
+// A tail call carries evaluated arguments back to invoke. It never escapes
+// into a binding, a collection, or a native handler.
+type tailCall struct {
+	pos    position
+	callee any
+	args   []any
+}
+
 func (m *machine) eval(x expr, e *env) any {
+	return m.resolve(m.tailEval(x, e))
+}
+
+func (m *machine) tailSequence(xs []expr, e *env) any {
+	if len(xs) == 0 {
+		return nil
+	}
+	m.sequence(xs[:len(xs)-1], e)
+	return m.tailEval(xs[len(xs)-1], e)
+}
+
+func (m *machine) tailEval(x expr, e *env) any {
 	old := m.pos
 	m.pos = x.position
 	m.depth++
@@ -103,21 +123,42 @@ func (m *machine) apply(a []expr, e *env, args []any) any {
 	for _, x := range a[1:] {
 		args = append(args, m.eval(x, e))
 	}
-	return m.invoke(f, args...)
+	return tailCall{m.pos, f, args}
 }
 
+func (m *machine) resolve(v any) any {
+	if call, ok := v.(tailCall); ok {
+		return m.runCall(call)
+	}
+	return v
+}
+
+// Higher-order built-ins need a completed result for each callback.
 func (m *machine) invoke(v any, args ...any) any {
-	m.tick(1)
-	f, ok := v.(*function)
-	if !ok {
-		m.fail("expected function, got %T", v)
-	}
+	return m.runCall(tailCall{m.pos, v, args})
+}
+
+func (m *machine) runCall(call tailCall) any {
+	old := m.pos
 	m.depth++
-	if m.depth > m.MaxDepth {
-		m.fail("call depth limit exceeded")
+	defer func() { m.depth--; m.pos = old }()
+	for {
+		m.pos = call.pos
+		m.tick(1)
+		if m.depth > m.MaxDepth {
+			m.fail("call depth limit exceeded")
+		}
+		f, ok := call.callee.(*function)
+		if !ok {
+			m.fail("expected function, got %T", call.callee)
+		}
+		result := f.call(m, call.args)
+		next, ok := result.(tailCall)
+		if !ok {
+			return result
+		}
+		call = next
 	}
-	defer func() { m.depth-- }()
-	return f.call(m, args)
 }
 
 func (m *machine) arity(name string, n, lo, hi int) {
@@ -156,7 +197,7 @@ func (m *machine) special(op string, a []expr, e *env) any {
 				m.tick(1 + len(k)/16)
 				local.vars[k] = args[i]
 			}
-			return m.sequence(a[1:], local)
+			return m.tailSequence(a[1:], local)
 		}}
 	case "let":
 		m.arity(op, len(a), 2, -1)
@@ -171,16 +212,19 @@ func (m *machine) special(op string, a []expr, e *env) any {
 			k := m.name(b.children[0])
 			local.vars[k] = m.eval(b.children[1], e)
 		}
-		return m.sequence(a[1:], local)
+		return m.tailSequence(a[1:], local)
 	case "if":
 		m.arity(op, len(a), 3, 3)
 		if truth(m.eval(a[0], e)) {
-			return m.eval(a[1], e)
+			return m.tailEval(a[1], e)
 		}
-		return m.eval(a[2], e)
+		return m.tailEval(a[2], e)
 	case "and", "or":
 		var v any = op == "and"
-		for _, x := range a {
+		for i, x := range a {
+			if i == len(a)-1 {
+				return m.tailEval(x, e)
+			}
 			v = m.eval(x, e)
 			if truth(v) == (op == "or") {
 				break
@@ -189,15 +233,21 @@ func (m *machine) special(op string, a []expr, e *env) any {
 		return v
 	case "->":
 		m.arity(op, len(a), 1, -1)
+		if len(a) == 1 {
+			return m.tailEval(a[0], e)
+		}
 		v := m.eval(a[0], e)
-		for _, x := range a[1:] {
+		for i, x := range a[1:] {
 			m.pos = x.position
 			if x.token != "(" || len(x.children) == 0 {
 				m.fail("expected pipeline call")
 			}
 			v = m.apply(x.children, e, []any{v})
+			if i < len(a)-2 {
+				v = m.resolve(v)
+			}
 		}
 		return v
 	}
-	return m.sequence(a, e)
+	return m.tailSequence(a, e)
 }

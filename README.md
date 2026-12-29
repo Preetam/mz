@@ -116,7 +116,12 @@ nil true false 42 3.14 "hello"
 * `(define name value)` binds in the current scope and returns the value.
   `(lambda (params...) body...)` captures a lexical environment, including
   subsequent definitions in that scope. This permits recursion. Calls create
-  a fresh scope and require the exact parameter count. There is no tail-call optimization.
+  a fresh scope and require the exact parameter count.
+  Tail calls use constant call-stack space, including mutual recursion.
+  Tail positions include the selected branch of `if`, the final expression of
+  a lambda, `let`, or `do`, the last operand of `and` or `or`, and the last
+  pipeline stage. Every call still consumes steps and checks cancellation.
+  Non-tail recursion remains subject to the depth limit.
 * `(let ((x expr) (y expr)) body...)` evaluates initializers in the outer
   environment and runs the body in a child scope. `(do expr...)` sequences
   expressions in the current scope. Both return the last result.

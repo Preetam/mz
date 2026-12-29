@@ -118,7 +118,7 @@ func TestLimits(t *testing.T) {
 		c           Config
 		src, reason string
 	}{
-		{Config{MaxDepth: 20}, `(define f (lambda () (f))) (f)`, "depth"},
+		{Config{MaxDepth: 20}, `(define f (lambda () (+ 1 (f)))) (f)`, "depth"},
 		{Config{MaxDepth: 2}, "[[[]]]", "depth"},
 		{Config{MaxSteps: 100}, "(range 10000)", "step"},
 		{Config{MaxSteps: 1000}, "(unique (range 100))", "step"},
@@ -212,4 +212,57 @@ func TestConcurrentSession(t *testing.T) {
 		}
 	}
 	check(t, s, "counter", "20")
+}
+
+func TestTailCalls(t *testing.T) {
+	s := New(Config{MaxDepth: 16}).NewSession()
+	defer s.Close()
+	check(t, s, `
+ (define sum-to (lambda (n acc)
+   (if (= n 0) acc (sum-to (- n 1) (+ acc n)))))
+ (sum-to 10000 0)`, "50005000")
+	check(t, s, `
+ (define even (lambda (n) (or (= n 0) (odd (- n 1)))))
+ (define odd (lambda (n)
+   (and (> n 0) (let ((x n)) (do nil (-> x (- 1) (even)))))))
+ (map [1000 1001] even)`, "[true,false]")
+	check(t, s, `
+ (define keep (lambda (n f)
+   (if (= n 0) (f) (keep (- n 1) (lambda () n)))))
+ (keep 100 nil)`, "1")
+}
+
+func TestTailCallLimits(t *testing.T) {
+	rt := New(Config{MaxDepth: 12, MaxSteps: 10000})
+	_, err := rt.Eval(ctx, `(define loop (lambda () (loop))) (loop)`)
+	if err == nil || !strings.Contains(err.Error(), "step limit") {
+		t.Fatal(err)
+	}
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err = rt.Register("watch", Function{"Cancel at 100", "(watch n)", func(_ context.Context, a []any) (any, error) {
+		if a[0] == int64(100) {
+			cancel()
+		}
+		return nil, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.Eval(c, `(define loop (lambda (n) (watch n) (loop (+ n 1)))) (loop 0)`)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestTailCallLocation(t *testing.T) {
+	_, err := New(Config{}).Eval(ctx, `(define f (lambda (n)
+  (if (= n 0)
+    (/ 1 0)
+    (f (- n 1)))))
+(f 500)`)
+	var loc *Error
+	if !errors.As(err, &loc) || loc.Line != 3 || loc.Column != 5 {
+		t.Fatal(err)
+	}
 }
