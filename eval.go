@@ -6,6 +6,15 @@ import (
 	"strings"
 )
 
+// Closures retain the frame itself so a recursive definition can see its
+// own binding once the right-hand side has finished evaluating.
+type env struct {
+	parent *env
+	vars   map[string]any
+}
+
+func newEnv(parent *env) *env { return &env{parent: parent, vars: make(map[string]any)} }
+
 var forms = map[string]bool{"if": true, "define": true, "lambda": true, "let": true, "do": true, "and": true, "or": true, "->": true}
 var identifier = regexp.MustCompile(`^[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*$`)
 
@@ -28,6 +37,9 @@ func (m *machine) name(x expr) string {
 }
 
 func truth(v any) bool { return v != nil && v != false }
+
+// A lexical root shadows the entire namespace. A missing field therefore
+// never falls back to a host capability with the same dotted spelling.
 func (m *machine) lookup(name string, e *env) any {
 	m.tick(len(name) / 16)
 	parts := strings.Split(name, ".")
@@ -55,7 +67,7 @@ func (m *machine) sequence(xs []expr, e *env) any {
 	return v
 }
 
-// A tail call carries evaluated arguments back to invoke. It never escapes
+// A tail call carries evaluated arguments back to runCall. It never escapes
 // into a binding, a collection, or a native handler.
 type tailCall struct {
 	pos    position
@@ -63,6 +75,8 @@ type tailCall struct {
 	args   []any
 }
 
+// Use eval whenever the caller still has work to do with the result.
+// Only tail positions can pass an unevaluated call back to the current loop.
 func (m *machine) eval(x expr, e *env) any {
 	return m.resolve(m.tailEval(x, e))
 }
@@ -138,6 +152,8 @@ func (m *machine) invoke(v any, args ...any) any {
 	return m.runCall(tailCall{m.pos, v, args})
 }
 
+// A chain of tail calls occupies one depth slot. Charge every iteration,
+// including transitions between different mutually recursive functions.
 func (m *machine) runCall(call tailCall) any {
 	old := m.pos
 	m.depth++
@@ -169,6 +185,8 @@ func (m *machine) arity(name string, n, lo, hi int) {
 
 func (m *machine) special(op string, a []expr, e *env) any {
 	switch op {
+	case "do":
+		return m.tailSequence(a, e)
 	case "define":
 		m.arity(op, len(a), 2, 2)
 		key := m.name(a[0])
@@ -190,9 +208,9 @@ func (m *machine) special(op string, a []expr, e *env) any {
 			seen[k] = true
 			names = append(names, k)
 		}
-		return &function{"", "", func(m *machine, args []any) any {
+		return &function{call: func(m *machine, args []any) any {
 			m.arity("lambda", len(args), len(names), len(names))
-			local := e.child()
+			local := newEnv(e)
 			for i, k := range names {
 				m.tick(1 + len(k)/16)
 				local.vars[k] = args[i]
@@ -204,7 +222,7 @@ func (m *machine) special(op string, a []expr, e *env) any {
 		if a[0].token != "(" {
 			m.fail("expected bindings")
 		}
-		local := e.child()
+		local := newEnv(e)
 		for _, b := range a[0].children {
 			if b.token != "(" || len(b.children) != 2 {
 				m.fail("expected (name value)")
@@ -249,5 +267,6 @@ func (m *machine) special(op string, a []expr, e *env) any {
 		}
 		return v
 	}
-	return m.tailSequence(a, e)
+	m.fail("unknown special form %s", op)
+	return nil
 }

@@ -4,10 +4,10 @@ package mz
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 // Config sets per-evaluation limits. Nonpositive fields select defaults.
@@ -20,22 +20,31 @@ type Config struct {
 	MaxSource     int // Bytes per program.
 }
 
+// Function describes a trusted host capability. Handler receives private copies
+// of collection arguments and must validate its arguments and honor cancellation.
+// Different sessions may call it concurrently. It must not re-enter its session.
 type Function struct {
 	Description, Signature string
 	Handler                func(context.Context, []any) (any, error)
 }
 
+// Result contains the final value and captured print output. Output remains
+// available on failure. The caller owns all maps and slices in Value.
 type Result struct {
 	Value  any
 	Output string
 }
 
+// Runtime shares limits and registered capabilities across isolated sessions.
+// Construct it with New. Its methods are safe for concurrent use.
 type Runtime struct {
 	mu     sync.RWMutex
 	config Config
 	funcs  map[string]*function
 }
 
+// Session serializes evaluations in one persistent lexical environment.
+// Use separate sessions for independent conversations.
 type Session struct {
 	mu   sync.Mutex
 	rt   *Runtime
@@ -48,13 +57,6 @@ type function struct {
 }
 
 func (*function) String() string { return "<function>" }
-
-type env struct {
-	parent *env
-	vars   map[string]any
-}
-
-func (e *env) child() *env { return &env{e, map[string]any{}} }
 
 // New builds a runtime with the standard function catalog.
 func New(c Config) *Runtime {
@@ -78,26 +80,43 @@ func New(c Config) *Runtime {
 func (r *Runtime) Register(name string, f Function) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !validPath(name) || forms[name] || r.funcs[name] != nil || f.Handler == nil || f.Description == "" || f.Signature == "" {
-		return fmt.Errorf("invalid or duplicate function %q", name)
+	if !validPath(name) || forms[name] {
+		return fmt.Errorf("invalid function name %q", name)
 	}
-	r.funcs[name] = &function{f.Description, f.Signature, func(m *machine, args []any) any {
-		v, err := f.Handler(m.ctx, m.copy(args, 0).([]any))
-		if err != nil {
-			m.raise(err)
-		}
-		m.importing = true
-		result := m.copy(v, 0)
-		m.importing = false
-		return result
-	}}
+	if r.funcs[name] != nil {
+		return fmt.Errorf("function %q already registered", name)
+	}
+	if f.Handler == nil || f.Description == "" || f.Signature == "" {
+		return fmt.Errorf("function %q requires a handler, description and signature", name)
+	}
+
+	// Registration is rare. Publish a new map so every running program keeps
+	// a consistent catalog without copying it on each Eval or locking in callbacks.
+	r.funcs = maps.Clone(r.funcs)
+	r.funcs[name] = &function{desc: f.Description, sig: f.Signature, call: f.invoke}
 	return nil
 }
 
-// NewSession creates an isolated environment that shares registered functions.
-func (r *Runtime) NewSession() *Session { return &Session{rt: r, root: (*env)(nil).child()} }
+// This is the sole crossing point for native calls. No handler can mutate
+// an argument retained by a closure or inject a closure from another session.
+func (f Function) invoke(m *machine, args []any) any {
+	v, err := f.Handler(m.ctx, m.exportValue(args).([]any))
+	if err != nil {
+		m.raise(err)
+	}
+	return m.importValue(v)
+}
 
-func (s *Session) Close() { s.mu.Lock(); defer s.mu.Unlock(); s.root = nil }
+// NewSession creates an isolated environment that shares registered functions.
+func (r *Runtime) NewSession() *Session { return &Session{rt: r, root: newEnv(nil)} }
+
+// Close waits for the current evaluation and releases the session's bindings.
+// Repeated calls are safe. Eval returns an error after Close.
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.root = nil
+}
 
 // Eval runs a program in a temporary session.
 func (r *Runtime) Eval(ctx context.Context, src string) (Result, error) {
@@ -106,16 +125,25 @@ func (r *Runtime) Eval(ctx context.Context, src string) (Result, error) {
 	return s.Eval(ctx, src)
 }
 
+// A machine lives for one evaluation. Closures capture environments only,
+// so invoking a saved function always uses the current budget and context.
 type machine struct {
 	Config
 	ctx          context.Context
 	pos          position
 	steps, depth int
-	importing    bool
 	out          strings.Builder
 	funcs        map[string]*function
 }
 
+func (r *Runtime) newMachine(ctx context.Context) *machine {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return &machine{Config: r.config, ctx: ctx, steps: r.config.MaxSteps, pos: position{1, 1}, funcs: r.funcs}
+}
+
+// Interpreter errors unwind to Eval or Format. Capture the source position
+// before deferred cleanup restores the caller's position.
 func (m *machine) raise(err error)              { panic(&Error{m.pos.line, m.pos.col, err, false}) }
 func (m *machine) fail(format string, a ...any) { m.raise(fmt.Errorf(format, a...)) }
 func (m *machine) incomplete(msg string) {
@@ -161,22 +189,11 @@ func (s *Session) Eval(ctx context.Context, src string) (res Result, err error) 
 	if s.root == nil {
 		return res, fmt.Errorf("session closed")
 	}
-	r := s.rt
-	m := &machine{Config: r.config, ctx: ctx, steps: r.config.MaxSteps, pos: position{1, 1}, funcs: map[string]*function{}}
+	m := s.rt.newMachine(ctx)
 	defer m.catch(&err)
 	defer func() { res.Output = m.out.String() }()
-	m.tick(0)
-	if len(src) > m.MaxSource || !utf8.ValidString(src) {
-		m.fail("source too large or invalid UTF-8")
-	}
-	r.mu.RLock()
-	for k, v := range r.funcs {
-		m.funcs[k] = v
-	}
-	r.mu.RUnlock()
-	p := parser{m, src, m.pos}
-	body := p.read("", 0)
-	res.Value = m.copy(m.sequence(body, s.root), 0)
+	body := m.parse(src)
+	res.Value = m.exportValue(m.sequence(body, s.root))
 	return res, nil
 }
 
@@ -193,7 +210,7 @@ func (m *machine) catch(err *error) {
 
 // Format renders a result for display using the runtime's limits.
 func (r *Runtime) Format(ctx context.Context, v any) (text string, err error) {
-	m := &machine{Config: r.config, ctx: ctx, steps: r.config.MaxSteps, pos: position{1, 1}}
+	m := r.newMachine(ctx)
 	defer m.catch(&err)
-	return m.render(m.copy(v, 0), true), nil
+	return m.render(m.exportValue(v), true), nil
 }

@@ -3,11 +3,10 @@ package mz
 import (
 	"encoding/json"
 	"math/big"
-	"reflect"
+
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 func (m *machine) text(v any) string {
@@ -49,67 +48,9 @@ func (m *machine) checkDepth(d int) {
 	}
 }
 
-// Copy at host boundaries. Normalize typed Go slices and maps as well as JSON.
-func (m *machine) copy(v any, d int) any {
-	m.checkDepth(d)
-	switch x := v.(type) {
-	case *function:
-		if m.importing {
-			m.fail("cannot import a function from Go")
-		}
-		return v
-	case nil, bool, int64:
-		return v
-	case float64:
-		return m.finite(x)
-	case string:
-		m.str(x)
-		if !utf8.ValidString(x) {
-			m.fail("invalid UTF-8")
-		}
-		return x
-	case json.Number:
-		return m.number(string(x))
-	}
-	r := reflect.ValueOf(v)
-	switch r.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return r.Int()
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		if int64(r.Uint()) >= 0 {
-			return int64(r.Uint())
-		}
-	case reflect.Float32, reflect.Float64:
-		return m.finite(r.Float())
-	case reflect.String:
-		return m.copy(r.String(), d)
-	case reflect.Bool:
-		return r.Bool()
-	case reflect.Slice, reflect.Array:
-		m.size(r.Len())
-		out := make([]any, r.Len())
-		for i := range out {
-			out[i] = m.copy(r.Index(i).Interface(), d+1)
-		}
-		return out
-	case reflect.Map:
-		if r.Type().Key().Kind() != reflect.String {
-			break
-		}
-		m.size(r.Len())
-		out := map[string]any{}
-		it := r.MapRange()
-		for it.Next() {
-			k := m.copy(it.Key().String(), d+1).(string)
-			out[k] = m.copy(it.Value().Interface(), d+1)
-		}
-		return out
-	}
-	m.fail("unsupported Go value %T", v)
-	return nil
-}
-
-func (m *machine) keys(o map[string]any) []string {
+// Use one ordering for discovery, collection traversal and serialization.
+// Charge for comparisons as well as entries because keys may be long.
+func sortedKeys[V any](m *machine, o map[string]V) []string {
 	m.size(len(o))
 	ks := make([]string, 0, len(o))
 	for k := range o {
@@ -156,7 +97,7 @@ func (m *machine) render(v any, raw bool) string {
 			put("]")
 		case map[string]any:
 			put("{")
-			for i, k := range m.keys(x) {
+			for i, k := range sortedKeys(m, x) {
 				if i > 0 {
 					put(",")
 				}
@@ -275,7 +216,7 @@ func (m *machine) equal(a, b any, d int) bool {
 		if !ok || len(x) != len(y) {
 			return false
 		}
-		for _, k := range m.keys(x) {
+		for _, k := range sortedKeys(m, x) {
 			v, ok := y[k]
 			if !ok || !m.equal(x[k], v, d+1) {
 				return false
@@ -358,5 +299,12 @@ func (m *machine) decode(dec *json.Decoder, depth int) any {
 		token()
 		return obj
 	}
-	return m.copy(first, depth)
+	// Token returns only JSON scalars here. UseNumber preserves int64 precision.
+	if n, ok := first.(json.Number); ok {
+		return m.number(string(n))
+	}
+	if str, ok := first.(string); ok {
+		return m.str(str)
+	}
+	return first
 }

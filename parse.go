@@ -21,6 +21,20 @@ type parser struct {
 	cursor position
 }
 
+// Parse the whole submission before running any of it. The REPL can retry
+// incomplete input without repeating effects from earlier expressions.
+func (m *machine) parse(src string) []expr {
+	m.tick(0)
+	if len(src) > m.MaxSource {
+		m.fail("source limit exceeded")
+	}
+	if !utf8.ValidString(src) {
+		m.fail("invalid UTF-8 source")
+	}
+	p := parser{machine: m, source: src, cursor: position{1, 1}}
+	return p.read("", 0)
+}
+
 func (p *parser) advance() byte {
 	b := p.source[0]
 	p.source = p.source[1:]
@@ -137,6 +151,8 @@ func (m *machine) atom(s string) any {
 	return symbol(s)
 }
 
+// Error reports a one-based line and Unicode code-point column. Incomplete
+// tells the REPL that a closing delimiter or quote is still expected.
 type Error struct {
 	Line, Column int
 	Cause        error
