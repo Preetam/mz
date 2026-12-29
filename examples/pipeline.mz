@@ -1,0 +1,5 @@
+; Sum the squares of numbers above two.
+(-> [1 2 3 4 5]
+    (filter (lambda (x) (> x 2)))
+    (map (lambda (x) (* x x)))
+    (sum))

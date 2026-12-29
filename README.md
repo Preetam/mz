@@ -1,1 +1,198 @@
-# mz
+# Mazaa (mz)
+
+Mazaa is a small Lisp for embedding a stateful evaluation tool in Go applications.
+The library and CLI use only the Go standard library (Go 1.22+).
+
+## Try it
+
+```sh
+go build -o mz ./cmd/mz
+./mz eval '(+ 1 2)'
+./mz run examples/accounts.mz
+./mz run examples/factorial.mz
+./mz run examples/pipeline.mz
+./mz repl
+```
+
+The REPL keeps definitions between submissions and prompts with `...` for
+unclosed delimiters. Send EOF to exit. Scripts and REPL submissions return
+the last expression, or nil for empty input. The CLI prints captured output
+followed by the result and sends errors to stderr.
+
+```lisp
+; Only the rows above the threshold contribute.
+(define accounts [
+  {"name" "Alice" "revenue" 100}
+  {"name" "Bob"   "revenue" 500}
+  {"name" "Carol" "revenue" 300}
+])
+(define large (filter accounts (lambda (a) (> a.revenue 200))))
+{"count" (count large)
+ "revenue" (sum (pluck large "revenue"))
+ "names" (pluck large "name")}
+; {"count":2,"names":["Bob","Carol"],"revenue":800}
+```
+
+## Embed
+
+Create one runtime for a set of host capabilities and one session for each
+independent conversation. An agent tool named `mz.eval` can pass its source
+straight to `session.Eval`.
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "log"
+
+    "github.com/Preetam/mz"
+)
+
+func main() {
+    ctx := context.Background()
+    rt := mz.New(mz.Config{MaxSteps: 100_000})
+    err := rt.Register("example.double", mz.Function{
+        Signature: "(example.double x)",
+        Description: "Double an integer.",
+        Handler: func(ctx context.Context, args []any) (any, error) {
+            if len(args) != 1 {
+                return nil, fmt.Errorf("expected one argument")
+            }
+            n, ok := args[0].(int64)
+            if !ok {
+                return nil, fmt.Errorf("expected integer")
+            }
+            return n * 2, nil
+        },
+    })
+    if err != nil { log.Fatal(err) }
+
+    session := rt.NewSession()
+    defer session.Close()
+    if _, err := session.Eval(ctx, "(define x 42)"); err != nil { log.Fatal(err) }
+    result, err := session.Eval(ctx, "(+ x 1)")
+    if err != nil { log.Fatal(err) }
+    fmt.Println(result.Value) // int64(43)
+
+    once, err := rt.Eval(ctx, "(example.double 5)")
+    if err != nil { log.Fatal(err) }
+    fmt.Println(once.Value) // int64(10)
+}
+```
+
+* `Result.Value` and handler arguments use nil, bool, int64, float64, string,
+  []any and map[string]any. Functions are opaque and display as `<function>`.
+  Use `rt.Format(ctx, value)` for CLI-style display. JSON encoding excludes functions.
+* Lists and maps are deep-copied at the host boundary. Handlers can return
+  nested slices, arrays, string-keyed maps, ordinary numeric types and
+  json.Number. Integers must fit int64. Functions cannot be imported from Go.
+  A handler validates its arguments. Its signature is documentation.
+* `Result.Output` contains text from `print`, including output before an error.
+  Errors carry a one-based line and column. Use `errors.As` with `*mz.Error`
+  and `errors.Is` for wrapped cancellation or handler errors.
+* Evaluations on a session are serialized. Different sessions can run concurrently.
+  Each evaluation sees a snapshot of registered functions. Synchronize any
+  host state they share. A handler must avoid re-entering its own session.
+* Parsing finishes before evaluation begins. Runtime errors leave completed
+  definitions and host effects in place. Close a session to release its bindings.
+
+## Language
+
+The call syntax follows [mini-lisp](https://github.com/Preetam/mini-lisp).
+The scanner tracks source locations and distinguishes incomplete input from
+mismatched delimiters. Whitespace and commas separate tokens. A semicolon
+starts a line comment. Double-quoted strings use Go escapes and valid UTF-8.
+
+```lisp
+nil true false 42 3.14 "hello"
+[1 (+ 1 1) 3]
+{"name" "Preetam" "age" 33}
+```
+
+* Calls evaluate the function and arguments left to right. Lists and maps
+  evaluate their entries. Map keys must evaluate to strings. Last key wins.
+* `(define name value)` binds in the current scope and returns the value.
+  `(lambda (params...) body...)` captures a lexical environment, including
+  subsequent definitions in that scope. This permits recursion. Calls create
+  a fresh scope and require the exact parameter count. There is no tail-call optimization.
+* `(let ((x expr) (y expr)) body...)` evaluates initializers in the outer
+  environment and runs the body in a child scope. `(do expr...)` sequences
+  expressions in the current scope. Both return the last result.
+* Only nil and false are falsey. `(if test yes no)` evaluates one branch.
+  `and` and `or` short-circuit and return the deciding operand. Empty calls
+  to these forms return true and false respectively.
+* `(-> xs (filter f) (map g) (sum))` means `(sum (map (filter xs f) g))`.
+  Each stage is an ordinary call with the prior value inserted first.
+* Bindings cannot contain dots. A lexically bound first segment always
+  selects field access, so `user.name` means `(get user "name")`. Otherwise
+  the entire name is looked up in the function catalog. Binding `json`
+  shadows the namespace, even when the map lacks a `parse` field.
+  Use `get` for keys containing dots.
+* Integer arithmetic uses Go int64 wraparound. Mixed arithmetic and division
+  use float64. Remainder takes integers. Zero divisors and non-finite numbers
+  fail. Equality compares nested data by value and functions by identity.
+  JSON integer tokens retain int64 precision. Integral floats may serialize
+  as integers.
+
+## Function discovery
+
+`(help)` returns the function catalog in name order, including host functions.
+`(help "map")` returns a single record like this one.
+
+```json
+{"name":"map","signature":"(map xs f)","description":"Apply f to each element."}
+```
+
+| Group | Functions |
+| --- | --- |
+| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` |
+| Predicates | `=` `!=` `<` `>` `<=` `>=` `not` |
+| Conversion | `type` `str` `number` `json.parse` `json.stringify` |
+| Access | `count` `get` `set` `keys` `values` `merge` `contains` |
+| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `take` `drop` `concat` `range` |
+| Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` |
+| Diagnostics | `help` `print` `assert` `error` |
+
+Collections are immutable. List indexes start at zero. Missing reads yield nil.
+List updates require an existing index. Map traversal through keys and values
+uses sorted keys. Sorts are stable and accept numeric or string keys.
+Group keys must be strings. Unique keeps first occurrences using deep comparisons
+and can take quadratic work. Range and slice exclude the end. String count
+and slice use Unicode code points.
+
+```lisp
+(define times (lambda (n) (lambda (x) (* x n))))
+(-> (range 1 5) (map (times 2)) (reduce + 0)) ; 20
+```
+
+## Execution limits and trust
+
+| Config field | Default | Scope |
+| --- | ---: | --- |
+| MaxSteps | 1,000,000 | Work per evaluation |
+| MaxDepth | 256 | Parsing, evaluation stack and nested data |
+| MaxOutput | 65,536 | Bytes captured from print |
+| MaxCollection | 100,000 | Entries per collection or argument list |
+| MaxString | 1,048,576 | Bytes per string, including serialization |
+| MaxSource | 1,048,576 | Source bytes per evaluation |
+
+Nonpositive settings select defaults. Steps charge for parsing, calls, loops,
+comparisons, string processing and host-boundary copies. Cancellation is
+cooperative. Native handlers must observe their context and bound their own
+work. The interpreter supplies no filesystem, network, shell, environment or
+dynamic Go execution primitives. Only the CLI reads a script path.
+
+This is an application-level sandbox. It offers no hard memory or process
+isolation. Definitions can accumulate across evaluations. Hosts should limit
+session lifetimes and only register capabilities they intend to expose.
+
+## Development
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./...
+go test -fuzz=FuzzParse -fuzztime=10s
+```

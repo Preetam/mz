@@ -1,0 +1,215 @@
+package mz
+
+import (
+	"context"
+	"errors"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+var ctx = context.Background()
+
+func check(t *testing.T, s *Session, src, want string) {
+	t.Helper()
+	r, err := s.Eval(ctx, src)
+	if err != nil {
+		t.Fatalf("%s: %v", src, err)
+	}
+	got, err := s.rt.Format(ctx, r.Value)
+	if err != nil || got != want {
+		t.Fatalf("%s: got %q (%v), want %q", src, got, err, want)
+	}
+}
+
+func TestExamples(t *testing.T) {
+	for file, want := range map[string]string{
+		"accounts": `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
+		"pipeline": "50", "factorial": "[1,2,6,24,120,720,5040]",
+	} {
+		src, err := os.ReadFile("examples/" + file + ".mz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, New(Config{}).NewSession(), string(src), want)
+	}
+}
+
+func TestLanguage(t *testing.T) {
+	rt := New(Config{})
+	for src, want := range map[string]string{
+		`(define add (lambda (x) (lambda (y) (+ x y))))
+ (define f (add 5)) (let ((x 99)) (f 2))`: "7",
+		`(define x 3) (let ((x 2) (y x)) (+ x y))`:                                       "5",
+		`(do (define f (lambda (x) (define y (* 2 x)) y)) (f 4))`:                        "8",
+		`[(and false (error "no")) (or 0 missing) (if nil x 1) (not "")]`:                "[false,0,1,false]",
+		`(-> [1 2 3] (map (lambda (n) (* n n))) (reduce + 10))`:                          "24",
+		`(define user {"address" {"city" "NY"}}) [user.address.city (get user "other")]`: `["NY",null]`,
+		`(define json {"parse" 8}) json.parse`:                                           "8",
+		`(define xs [3 1 2]) [(sort xs) (set xs 0 7) xs (get xs 8)]`:                     "[[1,2,3],[7,1,2],[3,1,2],null]",
+		`(define xs [{"k" "b"} {"k" "a"} {"k" "a" "v" 2}])
+ (-> xs (sort-by (lambda (x) x.k)) (group-by (lambda (x) x.k)))`: `{"a":[{"k":"a"},{"k":"a","v":2}],"b":[{"k":"b"}]}`,
+		`(define x {"z" 1 "a" 2}) [(keys x) (values x) (merge x {"a" 9}) (set x "z" 0) x]`:      `[["a","z"],[2,1],{"a":9,"z":1},{"a":2,"z":0},{"a":2,"z":1}]`,
+		`(unique [1 1.0 [2] [2] {"a" nil} {"b" nil}])`:                                          `[1,[2],{"a":null},{"b":null}]`,
+		`(concat (take (range 10) 2) (drop (range 5 0 -2) 1))`:                                  "[0,1,3,1]",
+		`[(find [1 4 7] (lambda (x) (> x 2))) (contains [1 2] 2) (contains "abc" "bc")]`:        "[4,true,true]",
+		`[(min [1 3]) (max [1 3]) (mean [1 2]) (abs -2) (% 7 2) (/ 3 2) (- 2)]`:                 "[1,3,1.5,2,1,1.5,-2]",
+		`[(type 2) (type 2.0) (number "4") (str true) (> 9007199254740993 9007199254740992.0)]`: `["integer","float",4,"true",true]`,
+		`(-> " a-b " (trim) (upper) (split "-") (join ":") (replace ":" "_") (lower))`:          "a_b",
+		`[(count "é界") (slice "aé界" 1 2) (split "" "")]`:                                        `[2,"é",[]]`,
+		`(-> {"a" [nil true 1.25 9223372036854775807]} (json.stringify) (json.parse))`:          `{"a":[null,true,1.25,9223372036854775807]}`,
+		`(get (help "json.parse") "signature")`:                                                 "(json.parse text)",
+		`(contains (pluck (help) "name") "map")`:                                                "true",
+	} {
+		check(t, rt.NewSession(), src, want)
+	}
+}
+
+func TestSession(t *testing.T) {
+	rt := New(Config{})
+	s := rt.NewSession()
+	r, err := s.Eval(ctx, `(print "hi" 1) (define x [{"v" 42}])`)
+	if err != nil || r.Output != "hi 1\n" {
+		t.Fatal(r, err)
+	}
+	r.Value.([]any)[0].(map[string]any)["v"] = 0
+	check(t, s, `(+ (get (get x 0) "v") 1)`, "43")
+	if _, err := rt.Eval(ctx, "x"); err == nil {
+		t.Fatal("leaked x")
+	}
+	s.Close()
+	if _, err := s.Eval(ctx, "1"); err == nil {
+		t.Fatal("closed")
+	}
+}
+
+func TestRegister(t *testing.T) {
+	rt := New(Config{})
+	s := rt.NewSession()
+	f := Function{"Double", "(example.double xs)", func(c context.Context, a []any) (any, error) {
+		if c != ctx || len(a) != 1 {
+			return nil, errors.New("bad arguments")
+		}
+		xs := a[0].([]any)
+		v := xs[0].(int64)
+		xs[0] = nil
+		return map[string][]int{"result": {int(v * 2)}}, nil
+	}}
+	if err := rt.Register("example.double", f); err != nil {
+		t.Fatal(err)
+	}
+	if rt.Register("example.double", f) == nil {
+		t.Fatal("duplicate registration")
+	}
+	check(t, s, `(define xs [4]) [(example.double xs) xs (get (help "example.double") "description")]`, `[{"result":[8]},[4],"Double"]`)
+	if _, err := s.Eval(ctx, `(example.double)`); err == nil {
+		t.Fatal("expected native error")
+	}
+}
+
+func TestLimits(t *testing.T) {
+	c, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := New(Config{}).Eval(c, "1"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		c           Config
+		src, reason string
+	}{
+		{Config{MaxDepth: 20}, `(define f (lambda () (f))) (f)`, "depth"},
+		{Config{MaxDepth: 2}, "[[[]]]", "depth"},
+		{Config{MaxSteps: 100}, "(range 10000)", "step"},
+		{Config{MaxSteps: 1000}, "(unique (range 100))", "step"},
+		{Config{MaxCollection: 4}, "(range 5)", "collection"},
+		{Config{MaxString: 8}, `(replace "abc" "" "xyz")`, "string"},
+		{Config{MaxOutput: 3}, `(print "abc")`, "output"},
+		{Config{MaxSource: 3}, "true", "source"},
+		{Config{MaxString: 128}, `(json.stringify (reduce (range 30) (lambda (x _) [x x]) []))`, "string"},
+	} {
+		if _, err := New(tc.c).Eval(ctx, tc.src); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("%s: %v", tc.src, err)
+		}
+	}
+}
+
+func TestParser(t *testing.T) {
+	m := &machine{ctx: ctx, steps: 100}
+	p := parser{m, "; comment\n  [α, \"a;\\\"b\"]", position{1, 1}}
+	var tokens []string
+	for x := p.next(); x.token != ""; x = p.next() {
+		tokens = append(tokens, x.token)
+		if x.token == "[" && x.position != (position{2, 3}) {
+			t.Fatal(x)
+		}
+	}
+	if !reflect.DeepEqual(tokens, []string{"[", "α", `"a;\"b"`, "]"}) {
+		t.Fatal(tokens)
+	}
+	rt := New(Config{})
+	for _, src := range []string{`(if)`, `(+ 2]`, `{1}`, `{1 2}`, `"bad\q"`, `(lambda x x)`, `(let (x) x)`, `(1)`, `(get [] "a")`, `(set [] -1 2)`, `(/ 2 0)`, `(json.parse "1 2")`, `(range 2 3 0)`, `(assert false)`, `(error "bad")`, `missing`, `(map [] )`} {
+		_, err := rt.Eval(ctx, "; first\n  "+src)
+		var e *Error
+		if !errors.As(err, &e) || e.Line != 2 || e.Column < 3 || e.Incomplete {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, s := range []string{"(a [1])", ";c\n{", `"x\""`, ")))", "[λ]"} {
+		f.Add(s)
+	}
+	rt := New(Config{MaxSteps: 5000, MaxSource: 8192, MaxDepth: 32})
+	f.Fuzz(func(t *testing.T, src string) {
+		_, err := rt.Eval(ctx, src)
+		var e *Error
+		if err != nil && !errors.As(err, &e) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestJSONLimits(t *testing.T) {
+	for _, src := range []string{`(json.parse "[1,2,3]")`, `(json.parse "[[[[[[0]]]]]]")`, `(json.parse "[1,")`, `(json.parse "{")`} {
+		if _, err := New(Config{MaxCollection: 2, MaxDepth: 5}).Eval(ctx, src); err == nil {
+			t.Errorf("accepted %s", src)
+		}
+	}
+}
+
+func TestCancellationDuringMap(t *testing.T) {
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rt := New(Config{})
+	calls := 0
+	err := rt.Register("stop", Function{"Cancel", "(stop x)", func(context.Context, []any) (any, error) {
+		calls++
+		cancel()
+		return nil, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.Eval(c, "(map (range 1000) stop)")
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatal(err, calls)
+	}
+}
+
+func TestConcurrentSession(t *testing.T) {
+	s := New(Config{}).NewSession()
+	defer s.Close()
+	check(t, s, "(define counter 0)", "0")
+	done := make(chan error, 20)
+	for i := 0; i < cap(done); i++ {
+		go func() { _, err := s.Eval(ctx, "(define counter (+ counter 1))"); done <- err }()
+	}
+	for i := 0; i < cap(done); i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(t, s, "counter", "20")
+}
