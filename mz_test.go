@@ -135,10 +135,16 @@ func TestLimits(t *testing.T) {
 }
 
 func TestParser(t *testing.T) {
-	m := &machine{ctx: ctx, steps: 100}
-	p := parser{m, "; comment\n  [α, \"a;\\\"b\"]", position{1, 1}}
+	p := parser{source: "; comment\n  [α, \"a;\\\"b\"]", cursor: position{1, 1}}
 	var tokens []string
-	for x := p.next(); x.token != ""; x = p.next() {
+	for {
+		x, err := p.next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x.token == "" {
+			break
+		}
 		tokens = append(tokens, x.token)
 		if x.token == "[" && x.position != (position{2, 3}) {
 			t.Fatal(x)
@@ -264,5 +270,28 @@ func TestTailCallLocation(t *testing.T) {
 	var loc *Error
 	if !errors.As(err, &loc) || loc.Line != 3 || loc.Column != 5 {
 		t.Fatal(err)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	rt := New(Config{})
+	for _, tc := range []struct {
+		src        string
+		column     int
+		incomplete bool
+	}{
+		{"[1", 3, true},
+		{"[α )", 4, false},
+		{"  \"abc", 3, true},
+		{"9223372036854775808", 1, false},
+		{"1e9999", 1, false},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			_, err := rt.newMachine(context.Background()).parse(tc.src)
+			var loc *Error
+			if !errors.As(err, &loc) || loc.Column != tc.column || loc.Incomplete != tc.incomplete {
+				t.Fatalf("got %v, want column %d, incomplete %t", err, tc.column, tc.incomplete)
+			}
+		})
 	}
 }

@@ -1,7 +1,7 @@
 package mz
 
 import (
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -23,108 +23,107 @@ func (m *machine) get(x, key any) any {
 
 // Collection handlers may share immutable elements. Allocate a fresh
 // container before changing any entry, including when the input is a slice.
-func (r *Runtime) collectionBuiltins() {
-	add := r.addBuiltin
-	add("count xs", "List length, map size or Unicode code point count.", 1, 1, func(m *machine, a []any) any {
-		switch v := a[0].(type) {
-		case string:
-			return int64(utf8.RuneCountInString(m.str(v)))
-		case map[string]any:
-			return int64(len(v))
-		default:
-			return int64(len(m.list(v)))
-		}
-	})
-	add("get xs key", "Read a field or zero-based list index, default nil.", 2, 2, func(m *machine, a []any) any { return m.get(a[0], a[1]) })
-	add("set xs key value", "Copy and update a map or list.", 3, 3, (*machine).set)
-	add("merge objects...", "Combine maps, later fields win.", 0, -1, (*machine).merge)
-	add("keys object", "Return sorted keys.", 1, 1, func(m *machine, a []any) any {
-		o := m.object(a[0])
-		out := make([]any, 0, len(o))
-		for _, k := range sortedKeys(m, o) {
-			out = append(out, k)
-		}
-		return out
-	})
-	add("values object", "Return values in sorted key order.", 1, 1, func(m *machine, a []any) any {
-		o := m.object(a[0])
-		out := make([]any, 0, len(o))
-		for _, k := range sortedKeys(m, o) {
-			out = append(out, o[k])
-		}
-		return out
-	})
-	add("range [start] stop [step]", "Integers from start (default 0) up to exclusive stop. Default step 1.", 1, 3, (*machine).integerRange)
-	add("concat lists...", "Concatenate lists.", 0, -1, (*machine).concat)
-	add("contains xs item", "Test list membership, map key or substring.", 2, 2, (*machine).contains)
-	add("take xs n", "First n elements.", 2, 2, func(m *machine, a []any) any {
-		prefix, _ := m.splitAt(a[0], a[1])
-		return prefix
-	})
-	add("drop xs n", "Skip first n elements.", 2, 2, func(m *machine, a []any) any {
-		_, suffix := m.splitAt(a[0], a[1])
-		return suffix
-	})
-	add("reduce xs f initial", "Fold left using (f accumulator item).", 3, 3, func(m *machine, a []any) any {
-		xs := m.list(a[0])
 
-		v := a[2]
-		for _, z := range xs {
-			v = m.invoke(a[1], v, z)
-		}
-		return v
-	})
-	add("group-by xs f", "Group elements by string keys from f.", 2, 2, func(m *machine, a []any) any {
-		xs := m.list(a[0])
+func (m *machine) count(args []any) any {
+	switch v := args[0].(type) {
+	case string:
+		return int64(utf8.RuneCountInString(m.str(v)))
+	case map[string]any:
+		return int64(len(v))
+	default:
+		return int64(len(m.list(v)))
+	}
+}
 
-		groups := map[string]any{}
-		for _, z := range xs {
-			k := m.text(m.invoke(a[1], z))
-			g, _ := groups[k].([]any)
-			groups[k] = append(g, z)
+func (m *machine) keys(args []any) any {
+	o := m.object(args[0])
+	out := make([]any, 0, len(o))
+	for _, k := range sortedKeys(m, o) {
+		out = append(out, k)
+	}
+	return out
+}
+
+func (m *machine) values(args []any) any {
+	o := m.object(args[0])
+	out := make([]any, 0, len(o))
+	for _, k := range sortedKeys(m, o) {
+		out = append(out, o[k])
+	}
+	return out
+}
+
+func (m *machine) take(args []any) any {
+	prefix, _ := m.splitAt(args[0], args[1])
+	return prefix
+}
+
+func (m *machine) drop(args []any) any {
+	_, suffix := m.splitAt(args[0], args[1])
+	return suffix
+}
+
+func (m *machine) reduce(args []any) any {
+	xs := m.list(args[0])
+
+	v := args[2]
+	for _, z := range xs {
+		v = m.invoke(args[1], v, z)
+	}
+	return v
+}
+
+func (m *machine) groupBy(args []any) any {
+	xs := m.list(args[0])
+
+	groups := map[string]any{}
+	for _, z := range xs {
+		k := m.text(m.invoke(args[1], z))
+		g, _ := groups[k].([]any)
+		groups[k] = append(g, z)
+	}
+	return groups
+}
+
+func (m *machine) mapList(args []any) any {
+	xs := m.list(args[0])
+	m.size(len(xs))
+	out := make([]any, 0, len(xs))
+	for _, item := range xs {
+		out = append(out, m.invoke(args[1], item))
+	}
+	return out
+}
+
+func (m *machine) filter(args []any) any {
+	xs := m.list(args[0])
+	m.size(len(xs))
+	out := make([]any, 0, len(xs))
+	for _, item := range xs {
+		if truth(m.invoke(args[1], item)) {
+			out = append(out, item)
 		}
-		return groups
-	})
-	add("sort xs", "Stable ascending order of numbers or strings.", 1, 1, (*machine).sorted)
-	add("sort-by xs f", "Stable ascending order by (f item).", 2, 2, (*machine).sorted)
-	add("map xs f", "Apply f to each element.", 2, 2, func(m *machine, a []any) any {
-		xs := m.list(a[0])
-		m.size(len(xs))
-		out := make([]any, 0, len(xs))
-		for _, item := range xs {
-			out = append(out, m.invoke(a[1], item))
+	}
+	return out
+}
+
+func (m *machine) pluck(args []any) any {
+	xs := m.list(args[0])
+	m.size(len(xs))
+	out := make([]any, 0, len(xs))
+	for _, item := range xs {
+		out = append(out, m.get(item, args[1]))
+	}
+	return out
+}
+
+func (m *machine) find(args []any) any {
+	for _, item := range m.list(args[0]) {
+		if truth(m.invoke(args[1], item)) {
+			return item
 		}
-		return out
-	})
-	add("filter xs predicate", "Keep matching elements.", 2, 2, func(m *machine, a []any) any {
-		xs := m.list(a[0])
-		m.size(len(xs))
-		out := make([]any, 0, len(xs))
-		for _, item := range xs {
-			if truth(m.invoke(a[1], item)) {
-				out = append(out, item)
-			}
-		}
-		return out
-	})
-	add("pluck xs key", "Read key from each element.", 2, 2, func(m *machine, a []any) any {
-		xs := m.list(a[0])
-		m.size(len(xs))
-		out := make([]any, 0, len(xs))
-		for _, item := range xs {
-			out = append(out, m.get(item, a[1]))
-		}
-		return out
-	})
-	add("find xs predicate", "First matching item or nil.", 2, 2, func(m *machine, a []any) any {
-		for _, item := range m.list(a[0]) {
-			if truth(m.invoke(a[1], item)) {
-				return item
-			}
-		}
-		return nil
-	})
-	add("unique xs", "Keep first occurrence of each distinct item.", 1, 1, (*machine).unique)
+	}
+	return nil
 }
 
 func (m *machine) set(a []any) any {
@@ -233,7 +232,7 @@ func (m *machine) sorted(a []any) any {
 		m.compare(k, k) // Validate singleton inputs too.
 		pairs[i] = pair{k, z}
 	}
-	sort.SliceStable(pairs, func(i, j int) bool { return m.compare(pairs[i].key, pairs[j].key) < 0 })
+	slices.SortStableFunc(pairs, func(a, b pair) int { return m.compare(a.key, b.key) })
 	for _, p := range pairs {
 		out = append(out, p.value)
 	}

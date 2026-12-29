@@ -17,8 +17,9 @@ const maxSource = 1 << 20
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -30,14 +31,17 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	defer s.Close()
 	eval := func(src string) error {
 		r, err := s.Eval(ctx, src)
-		fmt.Fprint(out, r.Output)
+		if _, writeErr := io.WriteString(out, r.Output); writeErr != nil {
+			return writeErr
+		}
 		if err != nil {
 			return err
 		}
 		display, err := rt.Format(ctx, r.Value)
-		if err == nil {
-			fmt.Fprintln(out, display)
+		if err != nil {
+			return err
 		}
+		_, err = fmt.Fprintln(out, display)
 		return err
 	}
 	if len(args) == 2 {
@@ -60,15 +64,21 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 	if len(args) != 1 || args[0] != "repl" {
 		return errors.New("usage: mz repl | mz eval 'expression' | mz run file.mz")
 	}
+	return repl(ctx, in, out, diagnostics, eval)
+}
+
+func repl(ctx context.Context, in io.Reader, out, diagnostics io.Writer, eval func(string) error) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(nil, maxSource+1)
 	var src strings.Builder
 	var pending error
 	for {
-		if src.Len() == 0 {
-			fmt.Fprint(out, "mz> ")
-		} else {
-			fmt.Fprint(out, "... ")
+		prompt := "mz> "
+		if src.Len() != 0 {
+			prompt = "... "
+		}
+		if _, err := io.WriteString(out, prompt); err != nil {
+			return err
 		}
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
@@ -87,7 +97,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, diagnostics io.W
 			continue
 		}
 		if pending != nil {
-			fmt.Fprintln(diagnostics, pending)
+			if _, err := fmt.Fprintln(diagnostics, pending); err != nil {
+				return err
+			}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()

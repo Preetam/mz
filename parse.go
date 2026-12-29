@@ -1,13 +1,32 @@
 package mz
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
+// Error reports a one-based line and Unicode code-point column. Incomplete
+// tells the REPL that a closing delimiter or quote is still expected.
+type Error struct {
+	Line, Column int
+	Cause        error
+	Incomplete   bool
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("%d:%d: %v", e.Line, e.Column, e.Cause) }
+func (e *Error) Unwrap() error { return e.Cause }
+
 type position struct{ line, col int }
+
+func (p position) wrap(err error) *Error {
+	return &Error{Line: p.line, Column: p.col, Cause: err}
+}
+
+type symbol string
+
 type expr struct {
 	position
 	token    string
@@ -16,22 +35,24 @@ type expr struct {
 }
 
 type parser struct {
-	*machine
 	source string
 	cursor position
+	limits *machine
 }
 
-// Parse the whole submission before running any of it. The REPL can retry
-// incomplete input without repeating effects from earlier expressions.
-func (m *machine) parse(src string) []expr {
-	m.tick(0)
+// Parse the whole submission before running it. The REPL can retry incomplete
+// input without repeating effects from earlier expressions.
+func (m *machine) parse(src string) ([]expr, error) {
+	if err := m.ctx.Err(); err != nil {
+		return nil, m.pos.wrap(err)
+	}
 	if len(src) > m.MaxSource {
-		m.fail("source limit exceeded")
+		return nil, m.pos.wrap(errors.New("source limit exceeded"))
 	}
 	if !utf8.ValidString(src) {
-		m.fail("invalid UTF-8 source")
+		return nil, m.pos.wrap(errors.New("invalid UTF-8 source"))
 	}
-	p := parser{machine: m, source: src, cursor: position{1, 1}}
+	p := parser{source: src, cursor: m.pos, limits: m}
 	return p.read("", 0)
 }
 
@@ -47,32 +68,37 @@ func (p *parser) advance() byte {
 	return b
 }
 
-func (p *parser) next() expr {
-	for len(p.source) > 0 {
+func (p *parser) skipSpace() {
+	for p.source != "" {
 		switch p.source[0] {
 		case ' ', '\t', '\r', '\n', ',':
 			p.advance()
 		case ';':
-			for len(p.source) > 0 && p.advance() != '\n' {
+			for p.source != "" && p.source[0] != '\n' {
+				p.advance()
 			}
 		default:
-			goto ready
+			return
 		}
 	}
-ready:
-	p.pos = p.cursor
+}
+
+// An empty token marks the end of the submission.
+func (p *parser) next() (expr, error) {
+	p.skipSpace()
 	x := expr{position: p.cursor}
 	if p.source == "" {
-		return x
+		return x, nil
 	}
-	p.tick(1)
 	start := p.source
 	switch p.advance() {
 	case '(', ')', '[', ']', '{', '}':
 	case '"':
 		for {
 			if p.source == "" {
-				p.incomplete("unclosed string")
+				err := x.wrap(errors.New("unclosed string"))
+				err.Incomplete = true
+				return expr{}, err
 			}
 			c := p.advance()
 			if c == '"' {
@@ -83,81 +109,80 @@ ready:
 			}
 		}
 	default:
-		for p.source != "" && !strings.ContainsRune("()[]{}\",; \t\r\n", rune(p.source[0])) {
+		for p.source != "" && strings.IndexByte("()[]{}\",; \t\r\n", p.source[0]) < 0 {
 			p.advance()
 		}
 	}
 	x.token = start[:len(start)-len(p.source)]
-	return x
+	return x, nil
 }
 
-func (p *parser) read(end string, depth int) []expr {
-	if depth > p.MaxDepth {
-		p.fail("parse depth limit exceeded")
-	}
-	var out []expr
+var closing = map[string]string{"(": ")", "[": "]", "{": "}"}
+
+func (p *parser) read(end string, depth int) ([]expr, error) {
+	var body []expr
 	for {
-		x := p.next()
-		if x.token == end {
-			return out
+		x, err := p.next()
+		if err != nil {
+			return nil, err
+		}
+		if x.token != "" {
+			if err := p.limits.charge(1 + len(x.token)/16); err != nil {
+				return nil, x.wrap(err)
+			}
 		}
 		switch x.token {
+		case end:
+			return body, nil
 		case "":
-			p.incomplete("expected " + end)
+			err := x.wrap(fmt.Errorf("expected %s", end))
+			err.Incomplete = true
+			return nil, err
 		case ")", "]", "}":
-			p.fail("unexpected %s", x.token)
+			return nil, x.wrap(fmt.Errorf("unexpected %s", x.token))
 		case "(", "[", "{":
-			x.children = p.read(map[string]string{"(": ")", "[": "]", "{": "}"}[x.token], depth+1)
+			if depth >= p.limits.MaxDepth {
+				return nil, x.wrap(errors.New("parse depth limit exceeded"))
+			}
+			x.children, err = p.read(closing[x.token], depth+1)
+			if err != nil {
+				return nil, err
+			}
 			if x.token == "{" && len(x.children)%2 != 0 {
-				p.pos = x.position
-				p.fail("map needs key/value pairs")
+				return nil, x.wrap(errors.New("map needs key/value pairs"))
 			}
 		default:
-			x.value = p.atom(x.token)
+			x.value, err = parseAtom(x.token, p.limits.MaxString)
+			if err != nil {
+				return nil, x.wrap(err)
+			}
 		}
-		out = append(out, x)
+		body = append(body, x)
 	}
 }
 
-type symbol string
-
-func (m *machine) atom(s string) any {
+func parseAtom(s string, maxString int) (any, error) {
 	switch s {
 	case "nil":
-		return nil
+		return nil, nil
 	case "true":
-		return true
+		return true, nil
 	case "false":
-		return false
+		return false, nil
 	}
 	if s[0] == '"' {
 		v, err := strconv.Unquote(s)
 		if err != nil || !utf8.ValidString(v) {
-			m.fail("invalid string")
+			return nil, errors.New("invalid string")
 		}
-		return m.str(v)
+		if len(v) > maxString {
+			return nil, errors.New("string limit exceeded")
+		}
+		return v, nil
 	}
-	if i, e := strconv.ParseInt(s, 10, 64); e == nil {
-		return i
-	} else if e.(*strconv.NumError).Err == strconv.ErrRange {
-		m.fail("integer out of range")
+	n, err := parseNumber(s)
+	if errors.Is(err, strconv.ErrSyntax) {
+		return symbol(s), nil
 	}
-	if f, e := strconv.ParseFloat(s, 64); e == nil {
-		return m.finite(f)
-	} else if e.(*strconv.NumError).Err == strconv.ErrRange {
-		m.fail("float out of range")
-	}
-	m.tick(len(s) / 16)
-	return symbol(s)
+	return n, err
 }
-
-// Error reports a one-based line and Unicode code-point column. Incomplete
-// tells the REPL that a closing delimiter or quote is still expected.
-type Error struct {
-	Line, Column int
-	Cause        error
-	Incomplete   bool
-}
-
-func (e *Error) Error() string { return fmt.Sprintf("%d:%d: %v", e.Line, e.Column, e.Cause) }
-func (e *Error) Unwrap() error { return e.Cause }

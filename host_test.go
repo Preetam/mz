@@ -2,6 +2,7 @@ package mz
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -65,4 +66,36 @@ func TestSortKeyEffects(t *testing.T) {
 	if err != nil || r.Output != "3\n1\n2\n" {
 		t.Fatalf("output %q, error %v", r.Output, err)
 	}
+}
+
+func TestHandlerPanic(t *testing.T) {
+	rt := New(Config{})
+	err := rt.Register("broken", Function{
+		Signature: "(broken)", Description: "Panic in the host",
+		Handler: func(context.Context, []any) (any, error) { panic("boom") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := rt.NewSession()
+	defer s.Close()
+	r, err := s.Eval(context.Background(), "(print 1)\n(broken)")
+	var loc *Error
+	if !errors.As(err, &loc) || loc.Line != 2 || !strings.Contains(err.Error(), "boom") || r.Output != "1\n" {
+		t.Fatalf("output %q, error %v", r.Output, err)
+	}
+	check(t, s, "(+ 1 2)", "3")
+}
+
+func TestInterpreterPanicIsVisible(t *testing.T) {
+	s := New(Config{}).NewSession()
+	defer s.Close()
+	// Simulate a broken internal function, distinct from a registered callback.
+	s.root.vars["broken"] = &function{call: func(*machine, []any) any { panic("internal bug") }}
+	defer func() {
+		if got := recover(); got != "internal bug" {
+			t.Fatalf("unexpected panic value %v", got)
+		}
+	}()
+	_, _ = s.Eval(context.Background(), "(broken)")
 }

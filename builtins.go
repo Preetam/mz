@@ -8,127 +8,129 @@ import (
 	"unicode/utf8"
 )
 
-// Each registration binds discovery metadata, arity and implementation.
-// Handlers can index required arguments directly. A negative maximum means
-// variadic. Native functions use the same catalog but validate their own args.
-type builtin func(*machine, []any) any
+// A negative maximum accepts any number of arguments above the minimum.
+// Keep the signature used by help next to the arity enforced at call time.
+type builtin struct {
+	signature        string
+	description      string
+	minArgs, maxArgs int
+	run              func(*machine, []any) any
+}
 
-func (r *Runtime) addBuiltin(sig, desc string, minArgs, maxArgs int, handle builtin) {
-	name := strings.Fields(sig)[0]
-	r.funcs[name] = &function{
-		desc: desc, sig: "(" + sig + ")",
-		call: func(m *machine, args []any) any {
-			m.arity(sig, len(args), minArgs, maxArgs)
-			return handle(m, args)
-		},
+var builtins = []builtin{
+	{"+ numbers...", "Add numbers.", 0, -1, arithmetic("+")},
+	{"* numbers...", "Multiply numbers.", 0, -1, arithmetic("*")},
+	{"- x rest...", "Negate x or subtract the remaining numbers.", 1, -1, arithmetic("-")},
+	{"/ x y rest...", "Divide from left to right, returning a float.", 2, -1, arithmetic("/")},
+	{"% x y", "Integer remainder.", 2, 2, arithmetic("%")},
+
+	{"= x y", "Equal, comparing collections recursively.", 2, 2, func(m *machine, a []any) any { return m.equal(a[0], a[1], 0) }},
+	{"!= x y", "Unequal.", 2, 2, func(m *machine, a []any) any { return !m.equal(a[0], a[1], 0) }},
+	{"< x y", "Less than.", 2, 2, func(m *machine, a []any) any { return m.compare(a[0], a[1]) < 0 }},
+	{"> x y", "Greater than.", 2, 2, func(m *machine, a []any) any { return m.compare(a[0], a[1]) > 0 }},
+	{"<= x y", "Less than or equal.", 2, 2, func(m *machine, a []any) any { return m.compare(a[0], a[1]) <= 0 }},
+	{">= x y", "Greater than or equal.", 2, 2, func(m *machine, a []any) any { return m.compare(a[0], a[1]) >= 0 }},
+
+	{"not x", "True for nil and false.", 1, 1, func(m *machine, a []any) any { return !truth(a[0]) }},
+	{"abs x", "Absolute value.", 1, 1, (*machine).abs},
+	{"min xs", "Smallest number or string in a list.", 1, 1, aggregate("min")},
+	{"max xs", "Largest number or string in a list.", 1, 1, aggregate("max")},
+	{"sum xs", "Sum a list of numbers.", 1, 1, aggregate("sum")},
+	{"mean xs", "Arithmetic mean of a nonempty list.", 1, 1, aggregate("mean")},
+
+	{"type x", "Return the type name.", 1, 1, func(m *machine, a []any) any { return typeName(a[0]) }},
+	{"str x", "Convert a value to display text.", 1, 1, func(m *machine, a []any) any { return m.render(a[0], true) }},
+	{"number x", "Parse numeric text or return a number.", 1, 1, func(m *machine, a []any) any { return m.number(a[0]) }},
+
+	{"split text separator", "Split a string into a list.", 2, 2, (*machine).split},
+	{"join xs separator", "Join strings.", 2, 2, (*machine).join},
+	{"trim text", "Strip surrounding whitespace.", 1, 1, func(m *machine, a []any) any { return strings.TrimSpace(m.text(a[0])) }},
+	{"upper text", "Convert to uppercase.", 1, 1, func(m *machine, a []any) any { return m.str(strings.ToUpper(m.text(a[0]))) }},
+	{"lower text", "Convert to lowercase.", 1, 1, func(m *machine, a []any) any { return m.str(strings.ToLower(m.text(a[0]))) }},
+	{"replace text old new", "Replace all literal occurrences.", 3, 3, (*machine).replace},
+	{"slice text start [end]", "Substring by code point, end exclusive.", 2, 3, (*machine).slice},
+
+	{"json.parse text", "Decode one JSON value.", 1, 1, (*machine).parseJSON},
+	{"json.stringify x", "Encode JSON with sorted keys.", 1, 1, func(m *machine, a []any) any { return m.render(a[0], false) }},
+
+	{"print args...", "Append a line to the evaluation output. Return nil.", 0, -1, (*machine).print},
+	{"assert condition [message]", "Fail if condition is false or nil.", 1, 2, (*machine).assert},
+	{"error message", "Abort evaluation with a message.", 1, 1, (*machine).failWithMessage},
+	{"help [name]", "Describe one function or list all functions.", 0, 1, (*machine).help},
+
+	{"count xs", "List length, map size or Unicode code point count.", 1, 1, (*machine).count},
+	{"get xs key", "Read a field or zero-based list index, default nil.", 2, 2, func(m *machine, a []any) any { return m.get(a[0], a[1]) }},
+	{"set xs key value", "Copy and update a map or list.", 3, 3, (*machine).set},
+	{"merge objects...", "Combine maps, later fields win.", 0, -1, (*machine).merge},
+	{"keys object", "Return sorted keys.", 1, 1, (*machine).keys},
+	{"values object", "Return values in sorted key order.", 1, 1, (*machine).values},
+
+	{"range [start] stop [step]", "Integers from start (default 0) up to exclusive stop. Default step 1.", 1, 3, (*machine).integerRange},
+	{"concat lists...", "Concatenate lists.", 0, -1, (*machine).concat},
+	{"contains xs item", "Test list membership, map key or substring.", 2, 2, (*machine).contains},
+	{"take xs n", "First n elements.", 2, 2, (*machine).take},
+	{"drop xs n", "Skip first n elements.", 2, 2, (*machine).drop},
+
+	{"reduce xs f initial", "Fold left using (f accumulator item).", 3, 3, (*machine).reduce},
+	{"group-by xs f", "Group elements by string keys from f.", 2, 2, (*machine).groupBy},
+	{"sort xs", "Stable ascending order of numbers or strings.", 1, 1, (*machine).sorted},
+	{"sort-by xs f", "Stable ascending order by (f item).", 2, 2, (*machine).sorted},
+	{"map xs f", "Apply f to each element.", 2, 2, (*machine).mapList},
+	{"filter xs predicate", "Keep matching elements.", 2, 2, (*machine).filter},
+	{"pluck xs key", "Read key from each element.", 2, 2, (*machine).pluck},
+	{"find xs predicate", "First matching item or nil.", 2, 2, (*machine).find},
+	{"unique xs", "Keep first occurrence of each distinct item.", 1, 1, (*machine).unique},
+}
+
+func (r *Runtime) installBuiltins() {
+	for _, b := range builtins {
+		name, _, _ := strings.Cut(b.signature, " ")
+		r.funcs[name] = &function{
+			desc: b.description,
+			sig:  "(" + b.signature + ")",
+			call: b.call,
+		}
 	}
 }
 
-func (r *Runtime) builtins() {
-	add := r.addBuiltin
-	add("+ numbers...", "Add numbers.", 0, -1, func(m *machine, a []any) any {
-		return m.arithmetic("+", a)
-	})
-	add("* numbers...", "Multiply numbers.", 0, -1, func(m *machine, a []any) any {
-		return m.arithmetic("*", a)
-	})
-	add("- x rest...", "Negate x or subtract the remaining numbers.", 1, -1, func(m *machine, a []any) any {
-		return m.arithmetic("-", a)
-	})
-	add("/ x y rest...", "Divide from left to right, returning a float.", 2, -1, func(m *machine, a []any) any {
-		return m.arithmetic("/", a)
-	})
-	add("% x y", "Integer remainder.", 2, 2, func(m *machine, a []any) any {
-		return m.arithmetic("%", a)
-	})
-	add("= x y", "Equal, comparing collections recursively.", 2, 2, func(m *machine, a []any) any {
-		return m.equal(a[0], a[1], 0)
-	})
-	add("!= x y", "Unequal.", 2, 2, func(m *machine, a []any) any {
-		return !m.equal(a[0], a[1], 0)
-	})
-	add("< x y", "Less than.", 2, 2, func(m *machine, a []any) any {
-		return m.compare(a[0], a[1]) < 0
-	})
-	add("> x y", "Greater than.", 2, 2, func(m *machine, a []any) any {
-		return m.compare(a[0], a[1]) > 0
-	})
-	add("<= x y", "Less than or equal.", 2, 2, func(m *machine, a []any) any {
-		return m.compare(a[0], a[1]) <= 0
-	})
-	add(">= x y", "Greater than or equal.", 2, 2, func(m *machine, a []any) any {
-		return m.compare(a[0], a[1]) >= 0
-	})
-	add("not x", "True for nil and false.", 1, 1, func(m *machine, a []any) any {
-		return !truth(a[0])
-	})
-	add("abs x", "Absolute value.", 1, 1, func(m *machine, a []any) any {
-		x := a[0]
+func (b builtin) call(m *machine, args []any) any {
+	m.arity(b.signature, len(args), b.minArgs, b.maxArgs)
+	return b.run(m, args)
+}
 
-		if x == int64(math.MinInt64) {
-			m.fail("absolute value overflow")
-		}
-		if m.real(x) < 0 {
-			return m.calc("-", int64(0), x)
-		}
-		return x
-	})
-	add("min xs", "Smallest number or string in a list.", 1, 1, func(m *machine, a []any) any {
-		return m.aggregate("min", m.list(a[0]))
-	})
-	add("max xs", "Largest number or string in a list.", 1, 1, func(m *machine, a []any) any {
-		return m.aggregate("max", m.list(a[0]))
-	})
-	add("sum xs", "Sum a list of numbers.", 1, 1, func(m *machine, a []any) any {
-		return m.aggregate("sum", m.list(a[0]))
-	})
-	add("mean xs", "Arithmetic mean of a nonempty list.", 1, 1, func(m *machine, a []any) any {
-		return m.aggregate("mean", m.list(a[0]))
-	})
-	add("type x", "Return the type name.", 1, 1, func(m *machine, a []any) any {
-		return typeName(a[0])
-	})
-	add("str x", "Convert a value to display text.", 1, 1, func(m *machine, a []any) any {
-		return m.render(a[0], true)
-	})
-	add("number x", "Parse numeric text or return a number.", 1, 1, func(m *machine, a []any) any {
-		return m.number(a[0])
-	})
+func arithmetic(op string) func(*machine, []any) any {
+	return func(m *machine, args []any) any { return m.arithmetic(op, args) }
+}
 
-	r.collectionBuiltins()
+func aggregate(op string) func(*machine, []any) any {
+	return func(m *machine, args []any) any { return m.aggregate(op, m.list(args[0])) }
+}
 
-	add("split text separator", "Split a string into a list.", 2, 2, (*machine).split)
-	add("join xs separator", "Join strings.", 2, 2, (*machine).join)
-	add("trim text", "Strip surrounding whitespace.", 1, 1, func(m *machine, a []any) any {
-		return strings.TrimSpace(m.text(a[0]))
-	})
-	add("upper text", "Convert to uppercase.", 1, 1, func(m *machine, a []any) any {
-		return m.str(strings.ToUpper(m.text(a[0])))
-	})
-	add("lower text", "Convert to lowercase.", 1, 1, func(m *machine, a []any) any {
-		return m.str(strings.ToLower(m.text(a[0])))
-	})
-	add("replace text old new", "Replace all literal occurrences.", 3, 3, (*machine).replace)
-	add("slice text start [end]", "Substring by code point, end exclusive.", 2, 3, (*machine).slice)
-	add("json.parse text", "Decode one JSON value.", 1, 1, (*machine).parseJSON)
-	add("json.stringify x", "Encode JSON with sorted keys.", 1, 1, func(m *machine, a []any) any {
-		return m.render(a[0], false)
-	})
-	add("print args...", "Append a line to the evaluation output. Return nil.", 0, -1, (*machine).print)
-	add("assert condition [message]", "Fail if condition is false or nil.", 1, 2, func(m *machine, a []any) any {
-		if !truth(a[0]) {
-			if len(a) == 1 {
-				m.fail("assertion failed")
-			}
-			m.fail("%s", m.text(a[1]))
+func (m *machine) abs(args []any) any {
+	x := args[0]
+
+	if x == int64(math.MinInt64) {
+		m.fail("absolute value overflow")
+	}
+	if m.real(x) < 0 {
+		return m.calc("-", int64(0), x)
+	}
+	return x
+}
+
+func (m *machine) assert(args []any) any {
+	if !truth(args[0]) {
+		if len(args) == 1 {
+			m.fail("assertion failed")
 		}
-		return a[0]
-	})
-	add("error message", "Abort evaluation with a message.", 1, 1, func(m *machine, a []any) any {
-		m.fail("%s", m.text(a[0]))
-		return nil
-	})
-	add("help [name]", "Describe one function or list all functions.", 0, 1, (*machine).help)
+		m.fail("%s", m.text(args[1]))
+	}
+	return args[0]
+}
+
+func (m *machine) failWithMessage(args []any) any {
+	m.fail("%s", m.text(args[0]))
+	return nil
 }
 
 func (m *machine) arithmetic(op string, a []any) any {

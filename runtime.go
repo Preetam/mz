@@ -3,6 +3,7 @@ package mz
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -72,7 +73,7 @@ func New(c Config) *Runtime {
 	defaultTo(&c.MaxString, 1<<20)
 	defaultTo(&c.MaxSource, 1<<20)
 	r := &Runtime{config: c, funcs: map[string]*function{}}
-	r.builtins()
+	r.installBuiltins()
 	return r
 }
 
@@ -100,11 +101,22 @@ func (r *Runtime) Register(name string, f Function) error {
 // This is the sole crossing point for native calls. No handler can mutate
 // an argument retained by a closure or inject a closure from another session.
 func (f Function) invoke(m *machine, args []any) any {
-	v, err := f.Handler(m.ctx, m.exportValue(args).([]any))
+	v, err := f.call(m.ctx, m.exportValue(args).([]any))
 	if err != nil {
 		m.raise(err)
 	}
 	return m.importValue(v)
+}
+
+// Keep recovery local to the host callback. Conversion and interpreter bugs
+// must remain visible to Go tests and fuzzers.
+func (f Function) call(ctx context.Context, args []any) (value any, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("handler %s panicked: %v", f.Signature, v)
+		}
+	}()
+	return f.Handler(ctx, args)
 }
 
 // NewSession creates an isolated environment that shares registered functions.
@@ -139,25 +151,53 @@ type machine struct {
 func (r *Runtime) newMachine(ctx context.Context) *machine {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return &machine{Config: r.config, ctx: ctx, steps: r.config.MaxSteps, pos: position{1, 1}, funcs: r.funcs}
+	return &machine{
+		Config: r.config,
+		ctx:    ctx,
+		steps:  r.config.MaxSteps,
+		pos:    position{line: 1, col: 1},
+		funcs:  r.funcs,
+	}
 }
 
-// Interpreter errors unwind to Eval or Format. Capture the source position
-// before deferred cleanup restores the caller's position.
-func (m *machine) raise(err error)              { panic(&Error{m.pos.line, m.pos.col, err, false}) }
-func (m *machine) fail(format string, a ...any) { m.raise(fmt.Errorf(format, a...)) }
-func (m *machine) incomplete(msg string) {
-	panic(&Error{m.pos.line, m.pos.col, fmt.Errorf("%s", msg), true})
+// Like encoding/json, recursive evaluation uses a private panic type to
+// unwind through callbacks (including sort comparators) that cannot return
+// errors. Only this type is translated back into an error at the API boundary.
+type evalFailure struct{ err *Error }
+
+func (m *machine) raise(err error) {
+	panic(evalFailure{m.pos.wrap(err)})
+}
+
+func (m *machine) fail(format string, args ...any) {
+	m.raise(fmt.Errorf(format, args...))
+}
+
+func recoverEval(err *error) {
+	if v := recover(); v != nil {
+		failure, ok := v.(evalFailure)
+		if !ok {
+			panic(v)
+		}
+		*err = failure.err
+	}
+}
+
+func (m *machine) charge(n int) error {
+	if err := m.ctx.Err(); err != nil {
+		return err
+	}
+	if n > m.steps {
+		return errors.New("step limit exceeded")
+	}
+	m.steps -= n
+	return nil
 }
 
 func (m *machine) tick(n int) {
-	if err := m.ctx.Err(); err != nil {
+	if err := m.charge(n); err != nil {
 		m.raise(err)
 	}
-	if n > m.steps {
-		m.fail("step limit exceeded")
-	}
-	m.steps -= n
 }
 
 func (m *machine) size(n int) {
@@ -187,30 +227,22 @@ func (s *Session) Eval(ctx context.Context, src string) (res Result, err error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.root == nil {
-		return res, fmt.Errorf("session closed")
+		return res, errors.New("session closed")
 	}
 	m := s.rt.newMachine(ctx)
-	defer m.catch(&err)
+	body, err := m.parse(src)
+	if err != nil {
+		return Result{}, err
+	}
+	defer recoverEval(&err)
 	defer func() { res.Output = m.out.String() }()
-	body := m.parse(src)
 	res.Value = m.exportValue(m.sequence(body, s.root))
 	return res, nil
-}
-
-func (m *machine) catch(err *error) {
-	// Unwind interpreter errors at the evaluation boundary.
-	if v := recover(); v != nil {
-		if e, ok := v.(*Error); ok {
-			*err = e
-		} else {
-			*err = fmt.Errorf("%d:%d: evaluation failed: %v", m.pos.line, m.pos.col, v)
-		}
-	}
 }
 
 // Format renders a result for display using the runtime's limits.
 func (r *Runtime) Format(ctx context.Context, v any) (text string, err error) {
 	m := r.newMachine(ctx)
-	defer m.catch(&err)
+	defer recoverEval(&err)
 	return m.render(m.exportValue(v), true), nil
 }

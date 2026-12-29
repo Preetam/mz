@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"math/big"
 
-	"sort"
+	"errors"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,7 +58,7 @@ func sortedKeys[V any](m *machine, o map[string]V) []string {
 	for k := range o {
 		ks = append(ks, k)
 	}
-	sort.Slice(ks, func(i, j int) bool { return m.compare(ks[i], ks[j]) < 0 })
+	slices.SortFunc(ks, func(a, b string) int { return m.compare(a, b) })
 	return ks
 }
 
@@ -126,23 +128,45 @@ func (m *machine) render(v any, raw bool) string {
 	return b.String()
 }
 
-func (m *machine) number(v any) any {
-	switch x := v.(type) {
-	case int64, float64:
-		return v
-	case string:
-		s := strings.TrimSpace(m.str(x))
-		if i, e := strconv.ParseInt(s, 10, 64); e == nil {
-			return i
-		} else if e.(*strconv.NumError).Err == strconv.ErrRange {
-			m.fail("integer out of range")
-		}
-		if f, e := strconv.ParseFloat(s, 64); e == nil {
-			return m.finite(f)
-		}
+// Parse integer tokens first. Falling back to a float on integer overflow
+// would silently round large IDs during a JSON round trip.
+func parseNumber(s string) (any, error) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err == nil {
+		return n, nil
 	}
-	m.fail("expected number")
-	return nil
+	if errors.Is(err, strconv.ErrRange) {
+		return nil, errors.New("integer out of range")
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		return nil, errors.New("float out of range")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, errors.New("non-finite number")
+	}
+	return f, nil
+}
+
+func (m *machine) number(v any) any {
+	if numeric(v) {
+		return v
+	}
+	s, ok := v.(string)
+	if !ok {
+		m.fail("expected number")
+	}
+	n, err := parseNumber(strings.TrimSpace(m.str(s)))
+	if errors.Is(err, strconv.ErrSyntax) {
+		m.fail("expected number")
+	}
+	if err != nil {
+		m.raise(err)
+	}
+	return n
 }
 
 func (m *machine) real(v any) float64 {
