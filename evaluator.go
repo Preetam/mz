@@ -2,7 +2,6 @@ package mz
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -13,20 +12,23 @@ import (
 type evaluator struct {
 	resources *Resources
 	budget
-	pos     position
-	depth   int
-	out     strings.Builder
-	funcs   map[string]*procedure
-	globals map[string]any // Session bindings only, never lambda or let locals.
+	pos               position
+	depth             int
+	out               strings.Builder
+	bindings, modules map[string]any
+	loading           map[string]bool
+	funcs             map[string]*procedure
+	globals           map[string]any // Session bindings only, never lambda or let locals.
 }
 
 func (r *Runtime) newEvaluator(ctx context.Context) *evaluator {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return &evaluator{
-		budget: budget{Config: r.config, ctx: ctx, steps: r.config.MaxSteps},
-		pos:    position{line: 1, col: 1},
-		funcs:  r.funcs,
+		budget:   budget{Config: r.config, ctx: ctx, steps: r.config.MaxSteps},
+		pos:      position{line: 1, col: 1},
+		funcs:    r.funcs,
+		bindings: r.bindings,
 	}
 }
 
@@ -66,7 +68,7 @@ func (b *budget) charge(n int) error {
 		return err
 	}
 	if n > b.steps {
-		return errors.New("step limit exceeded")
+		return limitError("step limit exceeded")
 	}
 	b.steps -= n
 	return nil
@@ -80,14 +82,14 @@ func (ev *evaluator) tick(n int) {
 
 func (ev *evaluator) size(n int) {
 	if n > ev.MaxCollection || n < 0 {
-		ev.fail("collection limit exceeded")
+		ev.raise(limitError("collection limit exceeded"))
 	}
 	ev.tick(n)
 }
 
 func (ev *evaluator) str(s string) string {
 	if len(s) > ev.MaxString {
-		ev.fail("string limit exceeded")
+		ev.raise(limitError("string limit exceeded"))
 	}
 	ev.tick(len(s) / 16)
 	return s

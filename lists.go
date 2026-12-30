@@ -41,12 +41,12 @@ func (ev *evaluator) flatten(a []any) any {
 	for _, x := range xs {
 		if inner, ok := x.([]any); ok {
 			if len(inner) > ev.MaxCollection-n {
-				ev.fail("collection limit exceeded")
+				ev.raise(limitError("collection limit exceeded"))
 			}
 			n += len(inner)
 		} else {
 			if n >= ev.MaxCollection {
-				ev.fail("collection limit exceeded")
+				ev.raise(limitError("collection limit exceeded"))
 			}
 			n++
 		}
@@ -207,7 +207,7 @@ func (ev *evaluator) integerRange(a []any) any {
 	}
 	for i := start; step > 0 && i < end || step < 0 && i > end; {
 		if len(out) >= ev.MaxCollection {
-			ev.fail("collection limit exceeded")
+			ev.raise(limitError("collection limit exceeded"))
 		}
 		ev.tick(1)
 		out = append(out, i)
@@ -228,7 +228,7 @@ func (ev *evaluator) concat(args []any) any {
 	for _, arg := range args {
 		size := len(ev.list(arg))
 		if size > ev.MaxCollection-n {
-			ev.fail("collection limit exceeded")
+			ev.raise(limitError("collection limit exceeded"))
 		}
 		n += size
 	}

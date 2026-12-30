@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+//go:embed docs/guide.md
+var guide string
+
+// Guide returns a compact introduction for an agent tool description.
+func Guide() string { return guide }
+
 //go:embed examples/*.mz
 var exampleFiles embed.FS
 

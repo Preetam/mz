@@ -36,10 +36,10 @@ func TestNamespaceHelp(t *testing.T) {
 	if _, err := s.Eval(ctx, `(help "stor")`); err == nil {
 		t.Fatal("matched partial namespace")
 	}
-	if err := rt.Register("store", "Exact match", handler); err != nil {
-		t.Fatal(err)
+	if err := rt.Register("store", "Conflict", handler); err == nil {
+		t.Fatal("replaced namespace")
 	}
-	check(t, s, `(get (help "store") "description")`, "Exact match")
+	check(t, s, `(type store.read)`, "map")
 }
 
 func TestAccountPipeline(t *testing.T) {

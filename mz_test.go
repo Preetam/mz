@@ -36,17 +36,17 @@ func TestLanguage(t *testing.T) {
 		`(define xs [3 1 2]) [(sort xs) (set xs 0 7) xs (get xs 8)]`:                     "[[1,2,3],[7,1,2],[3,1,2],null]",
 		`(define xs [{"k" "b"} {"k" "a"} {"k" "a" "v" 2}])
  (-> xs (sort-by (lambda (x) x.k)) (group-by (lambda (x) x.k)))`: `{"a":[{"k":"a"},{"k":"a","v":2}],"b":[{"k":"b"}]}`,
-		`(define x {"z" 1 "a" 2}) [(keys x) (values x) (merge x {"a" 9}) (set x "z" 0) x]`:                     `[["a","z"],[2,1],{"a":9,"z":1},{"a":2,"z":0},{"a":2,"z":1}]`,
-		`(unique [1 1.0 [2] [2] {"a" nil} {"b" nil}])`:                                                         `[1,[2],{"a":null},{"b":null}]`,
-		`(concat (take (range 10) 2) (drop (range 5 0 -2) 1))`:                                                 "[0,1,3,1]",
-		`[(find [1 4 7] (lambda (x) (> x 2))) (contains [1 2] 2) (contains "abc" "bc")]`:                       "[4,true,true]",
-		`[(min [1 3]) (max [1 3]) (mean [1 2]) (abs -2) (% 7 2) (/ 3 2) (- 2)]`:                                "[1,3,1.5,2,1,1.5,-2]",
-		`[(type 2) (type 2.0) (number "4") (string true) (> 9007199254740993 9007199254740992.0)]`:             `["integer","float",4,"true",true]`,
-		`(-> " a-b " (str.trim) (str.upper) (str.split "-") (str.join ":") (str.replace ":" "_") (str.lower))`: "a_b",
-		`[(count "é界") (str.slice "aé界" 1 2) (str.split "" "")]`:                                               `[2,"é",[]]`,
-		`(-> {"a" [nil true 1.25 9223372036854775807]} (json.stringify) (json.parse))`:                         `{"a":[null,true,1.25,9223372036854775807]}`,
-		`(get (help "json.parse") "signature")`:                                                                "(json.parse text)",
-		`(contains (pluck (help) "name") "map")`:                                                               "true",
+		`(define x {"z" 1 "a" 2}) [(keys x) (values x) (merge x {"a" 9}) (set x "z" 0) x]`:                                             `[["a","z"],[2,1],{"a":9,"z":1},{"a":2,"z":0},{"a":2,"z":1}]`,
+		`(unique [1 1.0 [2] [2] {"a" nil} {"b" nil}])`:                                                                                 `[1,[2],{"a":null},{"b":null}]`,
+		`(concat (take (range 10) 2) (drop (range 5 0 -2) 1))`:                                                                         "[0,1,3,1]",
+		`[(find [1 4 7] (lambda (x) (> x 2))) (contains [1 2] 2) (contains "abc" "bc")]`:                                               "[4,true,true]",
+		`[(min [1 3]) (max [1 3]) (mean [1 2]) (abs -2) (% 7 2) (/ 3 2) (- 2)]`:                                                        "[1,3,1.5,2,1,1.5,-2]",
+		`[(type 2) (type 2.0) (number "4") (str true) (> 9007199254740993 9007199254740992.0)]`:                                        `["integer","float",4,"true",true]`,
+		`(-> " a-b " (strings.trim) (strings.upper) (strings.split "-") (strings.join ":") (strings.replace ":" "_") (strings.lower))`: "a_b",
+		`[(count "é界") (strings.slice "aé界" 1 2) (strings.split "" "")]`:                                                               `[2,"é",[]]`,
+		`(-> {"a" [nil true 1.25 9223372036854775807]} (json.stringify) (json.parse))`:                                                 `{"a":[null,true,1.25,9223372036854775807]}`,
+		`(get (help "json.parse") "signature")`:                                                                                        "(json.parse text)",
+		`(contains (pluck (help) "name") "map")`:                                                                                       "true",
 	} {
 		check(t, rt.NewSession(), src, want)
 	}
@@ -109,7 +109,7 @@ func TestLimits(t *testing.T) {
 		{Config{MaxSteps: 100}, "(range 10000)", "step"},
 		{Config{MaxSteps: 1000}, "(unique (range 100))", "step"},
 		{Config{MaxCollection: 4}, "(range 5)", "collection"},
-		{Config{MaxString: 8}, `(str.replace "abc" "" "xyz")`, "string"},
+		{Config{MaxString: 8}, `(strings.replace "abc" "" "xyz")`, "string"},
 		{Config{MaxOutput: 3}, `(print "abc")`, "output"},
 		{Config{MaxSource: 3}, "true", "source"},
 		{Config{MaxString: 128}, `(json.stringify (reduce (range 30) (lambda (x _) [x x]) []))`, "string"},
@@ -121,7 +121,7 @@ func TestLimits(t *testing.T) {
 }
 
 func TestParser(t *testing.T) {
-	p := parser{source: "; comment\n  [α, \"a;\\\"b\"]", cursor: position{1, 1}}
+	p := parser{source: "; comment\n  [α, \"a;\\\"b\"]", cursor: position{1, 1, ""}}
 	var tokens []string
 	for {
 		x, err := p.next()
@@ -132,7 +132,7 @@ func TestParser(t *testing.T) {
 			break
 		}
 		tokens = append(tokens, x.token)
-		if x.token == "[" && x.position != (position{2, 3}) {
+		if x.token == "[" && x.position != (position{2, 3, ""}) {
 			t.Fatal(x)
 		}
 	}

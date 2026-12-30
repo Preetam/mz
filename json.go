@@ -37,7 +37,7 @@ func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
 		xs := []any{}
 		for dec.More() {
 			if len(xs) >= ev.MaxCollection {
-				ev.fail("collection limit exceeded")
+				ev.raise(limitError("collection limit exceeded"))
 			}
 			xs = append(xs, ev.decode(dec, depth+1))
 		}
@@ -48,7 +48,7 @@ func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
 		for dec.More() {
 			key := ev.text(token())
 			if _, exists := obj[key]; !exists && len(obj) >= ev.MaxCollection {
-				ev.fail("collection limit exceeded")
+				ev.raise(limitError("collection limit exceeded"))
 			}
 			obj[key] = ev.decode(dec, depth+1)
 		}

@@ -1,0 +1,15 @@
+; An absent file is expected on the first run. Preserve all other failures.
+(define data
+  (try (json.parse (fs.read "sales.json"))
+    (catch err
+      (if (errors.is err fs.not-found)
+        [{"region" "East" "amount" 25} {"region" "West" "amount" 40}]
+        (error err)))))
+
+(define summary
+  (-> data
+      (group-by "region")
+      (map-values (lambda (rows) (sum (pluck rows "amount"))))))
+
+(fs.write "summary.json" (json.stringify summary))
+(json.parse (fs.read "summary.json"))

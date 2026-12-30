@@ -57,7 +57,7 @@ func (rs *Resources) Open(kind string, acquire func() (any, error)) (Resource, e
 		return Resource{}, errors.New("invalid resource kind or factory")
 	}
 	if len(rs.entries)+rs.opening >= rs.limit {
-		return Resource{}, errors.New("session resource limit exceeded")
+		return Resource{}, limitError("session resource limit exceeded")
 	}
 	rs.opening++
 	defer func() { rs.opening-- }()

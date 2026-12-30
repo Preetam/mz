@@ -138,16 +138,16 @@ func TestInvalidLibraryDefinitions(t *testing.T) {
 func TestStandardNamespaces(t *testing.T) {
 	s := New(Config{}).NewSession()
 	defer s.Close()
-	check(t, s, `(-> "  tea coffee  " (str.fields) (map str.upper) (str.join ", "))`, "TEA, COFFEE")
-	check(t, s, `(-> [4 9 16] (map math.sqrt) (map string))`, `["2","3","4"]`)
+	check(t, s, `(-> "  tea coffee  " (strings.fields) (map strings.upper) (strings.join ", "))`, "TEA, COFFEE")
+	check(t, s, `(-> [4 9 16] (map math.sqrt) (map str))`, `["2","3","4"]`)
 	check(t, s, `(pluck (help "math") "name")`, `["math.ceil","math.clamp","math.exp","math.floor","math.log","math.pow","math.round","math.sqrt"]`)
-	check(t, s, `(count (help "str"))`, "15")
-	check(t, s, `(get (help "str.split") "signature")`, "(str.split text separator)")
+	check(t, s, `(count (help "strings"))`, "15")
+	check(t, s, `(get (help "strings.split") "signature")`, "(strings.split text separator)")
 	for name := range standardLibrary {
 		prefix, short, ok := strings.Cut(name, ".")
-		if ok && (prefix == "math" || prefix == "str") && (standardLibrary[short] != nil || standardLibrary[prefix] != nil) {
+		if ok && (prefix == "math" || prefix == "strings") && (standardLibrary[short] != nil || standardLibrary[prefix] != nil) {
 			t.Errorf("%s conflicts with a global function", name)
 		}
 	}
-	check(t, s, `(let ((str {"upper" "field"})) str.upper)`, "field")
+	check(t, s, `(let ((strings {"upper" "field"})) strings.upper)`, "field")
 }

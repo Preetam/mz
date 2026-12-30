@@ -3,7 +3,7 @@ package mz
 var debugBuiltins = []builtin{
 	{"print args...", "Append a line to the evaluation output. Return nil.", 0, -1, (*evaluator).print},
 	{"assert condition [message]", "Fail if condition is false or nil.", 1, 2, (*evaluator).assert},
-	{"error message", "Abort evaluation with a message.", 1, 1, (*evaluator).failWithMessage},
+	{"error value", "Raise an error or message.", 1, 1, (*evaluator).failWithMessage},
 	{"source name", "Return a Mazaa library lambda as text, or nil for native code.", 1, 1, (*evaluator).source},
 	{"examples [name]", "List example names or return the source of a runnable program.", 0, 1, (*evaluator).examples},
 	{"help [name]", "Describe a function, list a namespace, or list all functions.", 0, 1, (*evaluator).help},
@@ -20,6 +20,9 @@ func (ev *evaluator) assert(args []any) any {
 }
 
 func (ev *evaluator) failWithMessage(args []any) any {
+	if e, ok := args[0].(*errorValue); ok {
+		ev.raise(e.err)
+	}
 	ev.fail("%s", ev.text(args[0]))
 	return nil
 }
@@ -31,12 +34,12 @@ func (ev *evaluator) print(a []any) any {
 			s = " " + s
 		}
 		if len(s) >= ev.MaxOutput-ev.out.Len() {
-			ev.fail("output limit exceeded")
+			ev.raise(limitError("output limit exceeded"))
 		}
 		ev.out.WriteString(s)
 	}
 	if ev.out.Len() >= ev.MaxOutput {
-		ev.fail("output limit exceeded")
+		ev.raise(limitError("output limit exceeded"))
 	}
 	ev.out.WriteByte('\n')
 	return nil

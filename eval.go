@@ -2,7 +2,7 @@ package mz
 
 func isSpecialForm(name string) bool {
 	switch name {
-	case "if", "define", "lambda", "let", "do", "and", "or", "->":
+	case "try", "with-resource", "run", "import", "if", "define", "lambda", "let", "do", "and", "or", "->":
 		return true
 	}
 	return false
@@ -52,7 +52,7 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	}
 	ev.depth++
 	if ev.depth > ev.MaxDepth {
-		ev.fail("evaluation depth limit exceeded")
+		ev.raise(limitError("evaluation depth limit exceeded"))
 	}
 	defer func() { ev.pos = old; ev.depth-- }()
 	ev.tick(1)
@@ -118,7 +118,7 @@ func (ev *evaluator) runCall(call tailCall) any {
 		ev.pos = call.pos
 		ev.tick(1)
 		if ev.depth > ev.MaxDepth {
-			ev.fail("call depth limit exceeded")
+			ev.raise(limitError("call depth limit exceeded"))
 		}
 		f := ev.function(call.callee)
 		result := f.call(ev, call.args)
@@ -145,6 +145,12 @@ func (ev *evaluator) arity(name string, n, lo, hi int) {
 
 func (ev *evaluator) special(op string, args []expression, env *environment) any {
 	switch op {
+	case "try":
+		return ev.try(args, env)
+	case "with-resource":
+		return ev.withResource(args, env)
+	case "run", "import":
+		return ev.load(op, args, env)
 	case "do":
 		return ev.tailSequence(args, env)
 	case "define":

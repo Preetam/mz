@@ -31,7 +31,7 @@ func (ev *evaluator) getIn(args []any) any {
 func (ev *evaluator) setIn(args []any) any {
 	path := ev.list(args[1])
 	if len(path) > ev.MaxDepth {
-		ev.fail("path exceeds depth limit")
+		ev.raise(limitError("path exceeds depth limit"))
 	}
 	// The path is data and can be much deeper than the source expression.
 	// Walk it iteratively and rebuild only the containers on the path.
@@ -142,7 +142,7 @@ func (ev *evaluator) merge(a []any) any {
 			ev.tick(1)
 			o[k] = v
 			if len(o) > ev.MaxCollection {
-				ev.fail("collection limit exceeded")
+				ev.raise(limitError("collection limit exceeded"))
 			}
 		}
 	}

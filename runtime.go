@@ -12,13 +12,14 @@ import (
 
 // Config sets runtime limits. Nonpositive fields select defaults.
 type Config struct {
-	MaxSteps      int // Work budget, including collection and string processing.
-	MaxDepth      int // Parser nesting, evaluation stack and nested values.
-	MaxOutput     int // Bytes captured from print.
-	MaxCollection int // Elements per collection.
-	MaxString     int // Bytes per string.
-	MaxSource     int // Bytes per program.
-	MaxResources  int // Live resources per session.
+	Workspace     Workspace // Optional filesystem shared by sessions of this runtime.
+	MaxSteps      int       // Work budget, including collection and string processing.
+	MaxDepth      int       // Parser nesting, evaluation stack and nested values.
+	MaxOutput     int       // Bytes captured from print.
+	MaxCollection int       // Elements per collection.
+	MaxString     int       // Bytes per string.
+	MaxSource     int       // Bytes per program.
+	MaxResources  int       // Live resources per session.
 }
 
 // Result contains the final value and captured print output. Output remains
@@ -31,9 +32,10 @@ type Result struct {
 // Runtime shares limits and registered capabilities across isolated sessions.
 // Construct it with New. Its methods are safe for concurrent use.
 type Runtime struct {
-	mu     sync.RWMutex
-	config Config
-	funcs  map[string]*procedure
+	mu       sync.RWMutex
+	config   Config
+	bindings map[string]any
+	funcs    map[string]*procedure
 }
 
 // ErrSessionClosed is returned by Eval after Close.
@@ -46,6 +48,7 @@ type Session struct {
 	rt        *Runtime
 	root      *environment
 	resources Resources
+	modules   map[string]any
 }
 
 type procedure struct {
@@ -59,7 +62,11 @@ func (*procedure) String() string { return "<function>" }
 // New builds a runtime with the standard function catalog.
 func New(c Config) *Runtime {
 	// Register copies the catalog before writing to it.
-	return &Runtime{config: c.withDefaults(), funcs: standardLibrary}
+	r := &Runtime{config: c.withDefaults(), funcs: standardLibrary, bindings: standardBindings}
+	if c.Workspace != nil {
+		r.installWorkspace()
+	}
+	return r
 }
 
 func (c Config) withDefaults() Config {
@@ -103,20 +110,19 @@ func (r *Runtime) RegisterWithResources(signature, description string, handler R
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.funcs[name]; exists {
-		return fmt.Errorf("function %q already registered", name)
-	}
-
-	// Publish a new map so evaluations can keep their snapshot without
-	// holding the runtime lock while calling into host code.
-	r.funcs = maps.Clone(r.funcs)
-	r.funcs[name] = &procedure{
+	p := &procedure{
 		signature:   signature,
 		description: description,
 		call: func(ev *evaluator, args []any) any {
 			return ev.callHost(name, handler, args)
 		},
 	}
+	if err := r.bind(name, p); err != nil {
+		return err
+	}
+	// Publish both snapshots under one lock. No locks span host calls.
+	r.funcs = maps.Clone(r.funcs)
+	r.funcs[name] = p
 	return nil
 }
 
@@ -125,6 +131,7 @@ func (r *Runtime) NewSession() *Session {
 	return &Session{
 		rt:        r,
 		root:      newEnvironment(nil),
+		modules:   make(map[string]any),
 		resources: Resources{limit: r.config.MaxResources},
 	}
 }
@@ -136,6 +143,7 @@ func (s *Session) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.root = nil
+	s.modules = nil
 	return s.resources.closeAfter(0)
 }
 
@@ -152,15 +160,23 @@ func (r *Runtime) Eval(ctx context.Context, src string) (result Result, err erro
 }
 
 // Eval executes a program under the session lock. Earlier definitions survive later errors.
-func (s *Session) Eval(ctx context.Context, src string) (res Result, err error) {
+func (s *Session) Eval(ctx context.Context, src string) (Result, error) {
+	return s.EvalSource(ctx, "", src)
+}
+
+// EvalSource labels source with a virtual filename for diagnostics and
+// relative paths. The caller supplies the source. No file is opened here.
+func (s *Session) EvalSource(ctx context.Context, name, src string) (res Result, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.root == nil {
 		return res, ErrSessionClosed
 	}
 	ev := s.rt.newEvaluator(ctx)
+	ev.pos.file = name
 	ev.globals = s.root.values
 	ev.resources = &s.resources
+	ev.modules = s.modules
 	body, err := ev.parse(src)
 	if err != nil {
 		return Result{}, err

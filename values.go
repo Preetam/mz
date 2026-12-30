@@ -53,7 +53,7 @@ func (ev *evaluator) integer(v any) int64 {
 func (ev *evaluator) checkDepth(d int) {
 	ev.tick(1)
 	if d > ev.MaxDepth {
-		ev.fail("value depth limit exceeded")
+		ev.raise(limitError("value depth limit exceeded"))
 	}
 }
 
@@ -71,7 +71,7 @@ func sortedKeys[V any](ev *evaluator, o map[string]V) []string {
 
 func (ev *evaluator) write(b *strings.Builder, s string) {
 	if len(s) > ev.MaxString-b.Len() {
-		ev.fail("string limit exceeded")
+		ev.raise(limitError("string limit exceeded"))
 	}
 	ev.tick(1 + len(s)/16)
 	b.WriteString(s)
@@ -115,6 +115,11 @@ func (ev *evaluator) render(v any, raw bool) string {
 				encode(x[k], d+1)
 			}
 			put("}")
+		case *errorValue:
+			if !raw {
+				ev.fail("cannot encode error as JSON")
+			}
+			put(x.Error())
 		case Resource:
 			if !raw {
 				ev.fail("cannot encode resource as JSON")

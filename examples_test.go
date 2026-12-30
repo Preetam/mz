@@ -1,14 +1,20 @@
-package mz
+package mz_test
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Preetam/mz"
+	"github.com/Preetam/mz/workspace"
 )
 
 func TestExamples(t *testing.T) {
 	want := map[string]string{
+		"workspace": `{"East":25,"West":40}`,
+		"scripts":   "25",
 		"accounts":  `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
 		"analysis":  `{"leader":{"name":"Bob","total":70},"names":["Bob","Alice"],"revenue":105}`,
 		"functions": `{"all":6,"mean":73.66666666666667,"passing":[63,77,81]}`,
@@ -16,7 +22,7 @@ func TestExamples(t *testing.T) {
 		"sales":     `{"North":20,"South":24}`,
 		"factorial": "[1,2,6,24,120,720,5040]",
 	}
-	programs := Examples()
+	programs := mz.Examples()
 	if len(programs) != len(want) {
 		t.Fatalf("found %d programs and %d expected results", len(programs), len(want))
 	}
@@ -25,10 +31,10 @@ func TestExamples(t *testing.T) {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	rt := New(Config{})
+	rt := mz.New(mz.Config{Workspace: &workspace.Memory{}})
 	catalog := rt.NewSession()
 	defer catalog.Close()
-	check(t, catalog, "(examples)", `["`+strings.Join(names, `","`)+`"]`)
+	checkExample(t, catalog, "(examples)", `["`+strings.Join(names, `","`)+`"]`)
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			data, err := os.ReadFile("examples/" + name + ".mz")
@@ -39,30 +45,49 @@ func TestExamples(t *testing.T) {
 				t.Fatal("Go example differs from disk")
 			}
 			delete(programs, name)
-			result, err := catalog.Eval(ctx, `(examples "`+name+`")`)
+			result, err := catalog.Eval(context.Background(), `(examples "`+name+`")`)
 			if err != nil || result.Value != string(data) {
 				t.Fatalf("retrieving example: %v, %v", result.Value, err)
 			}
 			session := rt.NewSession()
 			defer session.Close()
-			check(t, session, result.Value.(string), want[name])
+			checkExample(t, session, result.Value.(string), want[name])
 		})
 	}
-	check(t, catalog, "(session.vars)", "[]")
+	checkExample(t, catalog, "(session.vars)", "[]")
 }
 
 func TestExampleErrors(t *testing.T) {
 	for _, tc := range []struct {
-		cfg       Config
+		cfg       mz.Config
 		src, want string
 	}{
-		{Config{}, `(examples "../README.md")`, "unknown example"},
-		{Config{MaxString: 16}, `(examples "sales")`, "string limit"},
-		{Config{MaxCollection: 1}, "(examples)", "collection limit"},
+		{mz.Config{}, `(examples "../README.md")`, "unknown example"},
+		{mz.Config{MaxString: 16}, `(examples "sales")`, "string limit"},
+		{mz.Config{MaxCollection: 1}, "(examples)", "collection limit"},
 	} {
-		_, err := New(tc.cfg).Eval(ctx, tc.src)
+		_, err := mz.New(tc.cfg).Eval(context.Background(), tc.src)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", tc.src, err)
 		}
 	}
+}
+
+func checkExample(t *testing.T, s *mz.Session, src, want string) {
+	t.Helper()
+	got, err := mz.New(mz.Config{}).Format(context.Background(), eval(t, s, src))
+	if err != nil || got != want {
+		t.Fatalf("got %q (%v), want %q", got, err, want)
+	}
+}
+
+func TestAgentGuide(t *testing.T) {
+	_, rest, ok := strings.Cut(mz.Guide(), "```lisp\n")
+	src, _, closed := strings.Cut(rest, "```")
+	if !ok || !closed {
+		t.Fatal("missing guide example")
+	}
+	s := mz.New(mz.Config{}).NewSession()
+	defer s.Close()
+	checkExample(t, s, src, `["B"]`)
 }

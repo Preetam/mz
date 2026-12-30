@@ -66,6 +66,8 @@ const (
 func (ev *evaluator) convert(v any, dir direction, depth int) any {
 	ev.checkDepth(depth)
 	switch x := v.(type) {
+	case *errorValue:
+		return x
 	case Resource:
 		if x.key == nil {
 			ev.fail("invalid resource handle")

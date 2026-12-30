@@ -11,18 +11,28 @@ import (
 // Error reports a one-based line and Unicode code-point column. Incomplete
 // tells the REPL that a closing delimiter or quote is still expected.
 type Error struct {
+	File         string
 	Line, Column int
 	Cause        error
 	Incomplete   bool
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("%d:%d: %v", e.Line, e.Column, e.Cause) }
+func (e *Error) Error() string {
+	prefix := ""
+	if e.File != "" {
+		prefix = e.File + ":"
+	}
+	return fmt.Sprintf("%s%d:%d: %v", prefix, e.Line, e.Column, e.Cause)
+}
 func (e *Error) Unwrap() error { return e.Cause }
 
-type position struct{ line, col int }
+type position struct {
+	line, col int
+	file      string
+}
 
 func (p position) wrap(err error) *Error {
-	return &Error{Line: p.line, Column: p.col, Cause: err}
+	return &Error{File: p.file, Line: p.line, Column: p.col, Cause: err}
 }
 
 type symbol string
@@ -47,13 +57,13 @@ func (ev *evaluator) parse(src string) ([]expression, error) {
 		return nil, ev.pos.wrap(err)
 	}
 	if len(src) > ev.MaxSource {
-		return nil, ev.pos.wrap(errors.New("source limit exceeded"))
+		return nil, ev.pos.wrap(limitError("source limit exceeded"))
 	}
 	if !utf8.ValidString(src) {
 		return nil, ev.pos.wrap(errors.New("invalid UTF-8 source"))
 	}
 	p := parser{source: src, cursor: ev.pos, limits: &ev.budget}
-	return p.read("", 0)
+	return p.read(expression{}, 0)
 }
 
 func (p *parser) advance() byte {
@@ -119,7 +129,8 @@ func (p *parser) next() (expression, error) {
 
 var closing = map[string]string{"(": ")", "[": "]", "{": "}"}
 
-func (p *parser) read(end string, depth int) ([]expression, error) {
+func (p *parser) read(open expression, depth int) ([]expression, error) {
+	end := closing[open.token]
 	var body []expression
 	for {
 		x, err := p.next()
@@ -135,16 +146,19 @@ func (p *parser) read(end string, depth int) ([]expression, error) {
 		case end:
 			return body, nil
 		case "":
-			err := x.wrap(fmt.Errorf("expected %s", end))
+			err := x.wrap(fmt.Errorf("expected %s for %s opened at %d:%d", end, open.token, open.line, open.col))
 			err.Incomplete = true
 			return nil, err
 		case ")", "]", "}":
+			if end != "" {
+				return nil, x.wrap(fmt.Errorf("unexpected %s, expected %s for %s opened at %d:%d", x.token, end, open.token, open.line, open.col))
+			}
 			return nil, x.wrap(fmt.Errorf("unexpected %s", x.token))
 		case "(", "[", "{":
 			if depth >= p.limits.MaxDepth {
-				return nil, x.wrap(errors.New("parse depth limit exceeded"))
+				return nil, x.wrap(limitError("parse depth limit exceeded"))
 			}
-			x.children, err = p.read(closing[x.token], depth+1)
+			x.children, err = p.read(x, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -176,7 +190,7 @@ func parseAtom(s string, maxString int) (any, error) {
 			return nil, errors.New("invalid string")
 		}
 		if len(v) > maxString {
-			return nil, errors.New("string limit exceeded")
+			return nil, limitError("string limit exceeded")
 		}
 		return v, nil
 	}

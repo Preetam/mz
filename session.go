@@ -1,5 +1,10 @@
 package mz
 
+import (
+	"maps"
+	"slices"
+)
+
 var sessionBuiltins = []builtin{
 	{"session.resources", "List open resource IDs and kinds in creation order.", 0, 0, (*evaluator).sessionResources},
 	{"resource.close handle", "Close a session resource and invalidate its aliases.", 1, 1, (*evaluator).closeResource},
@@ -32,4 +37,20 @@ func (ev *evaluator) closeResource(args []any) any {
 		ev.raise(err)
 	}
 	return nil
+}
+
+// Names lists the available function names and session bindings for editors.
+// It never evaluates user code or copies values out of the session.
+func (s *Session) Names() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root == nil {
+		return nil
+	}
+	s.rt.mu.RLock()
+	defer s.rt.mu.RUnlock()
+	names := slices.Collect(maps.Keys(s.rt.funcs))
+	names = append(names, slices.Collect(maps.Keys(s.root.values))...)
+	slices.Sort(names)
+	return slices.Compact(names)
 }

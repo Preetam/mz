@@ -1,6 +1,8 @@
 package mz
 
 import (
+	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,24 +49,66 @@ func (ev *evaluator) bindingName(exp expression) string {
 func (ev *evaluator) lookup(name string, env *environment) any {
 	ev.tick(len(name) / 16)
 	root, path, dotted := strings.Cut(name, ".")
-	catalog := ev.funcs
+	base := ev.bindings
 	if env.library != nil {
-		catalog = env.library
+		base = nil
 	}
+	value, found := base[root]
 	for ; env != nil; env = env.outer {
 		ev.tick(1)
 		if v, ok := env.values[root]; ok {
-			for dotted {
-				var field string
-				field, path, dotted = strings.Cut(path, ".")
-				v = ev.get(v, field)
-			}
-			return v
+			value, found = v, true
+			break
 		}
 	}
-	if f := catalog[name]; f != nil {
-		return f
+	if !found {
+		ev.fail("undefined symbol %s", name)
 	}
-	ev.fail("undefined symbol %s", name)
+	for dotted {
+		var field string
+		field, path, dotted = strings.Cut(path, ".")
+		value = ev.get(value, field)
+	}
+	return value
+}
+
+// Namespace maps are ordinary values. The flat catalog serves discovery.
+func makeBindings(catalog map[string]*procedure) map[string]any {
+	r := Runtime{bindings: make(map[string]any)}
+	for name, f := range catalog {
+		if err := r.bind(name, f); err != nil {
+			panic(err)
+		}
+	}
+	return r.bindings
+}
+
+// Copy the path so saved namespace values and concurrent evaluations retain
+// their original bindings when the host adds a new capability.
+func (r *Runtime) bind(name string, value any) error {
+	parts := strings.Split(name, ".")
+	if !validPath(name) || isSpecialForm(parts[0]) || len(parts) > 256 {
+		return fmt.Errorf("invalid binding %q", name)
+	}
+	base := maps.Clone(r.bindings)
+	m := base
+	for _, key := range parts[:len(parts)-1] {
+		child, ok := m[key].(map[string]any)
+		if !ok && m[key] != nil {
+			return fmt.Errorf("%q is not a namespace", key)
+		}
+		child = maps.Clone(child)
+		if child == nil {
+			child = make(map[string]any)
+		}
+		m[key] = child
+		m = child
+	}
+	key := parts[len(parts)-1]
+	if m[key] != nil {
+		return fmt.Errorf("%q already registered", name)
+	}
+	m[key] = value
+	r.bindings = base
 	return nil
 }

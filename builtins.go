@@ -19,7 +19,7 @@ type builtin struct {
 }
 
 var builtins = slices.Concat(
-	coreBuiltins, collectionBuiltins, listBuiltins, mapBuiltins,
+	errorBuiltins, coreBuiltins, collectionBuiltins, listBuiltins, mapBuiltins,
 	textBuiltins, numberBuiltins, jsonBuiltins, debugBuiltins, sessionBuiltins,
 )
 
@@ -33,7 +33,7 @@ var coreBuiltins = []builtin{
 
 	{"not x", "True for nil and false.", 1, 1, func(ev *evaluator, a []any) any { return !truth(a[0]) }},
 	{"type x", "Return the type name.", 1, 1, func(ev *evaluator, a []any) any { return typeName(a[0]) }},
-	{"string x", "Convert a value to display text.", 1, 1, func(ev *evaluator, a []any) any { return ev.render(a[0], true) }},
+	{"str x", "Convert a value to display text.", 1, 1, func(ev *evaluator, a []any) any { return ev.render(a[0], true) }},
 	{"number x", "Parse numeric text or return a number.", 1, 1, func(ev *evaluator, a []any) any { return ev.number(a[0]) }},
 }
 
@@ -44,6 +44,8 @@ func (b builtin) call(ev *evaluator, args []any) any {
 
 func typeName(x any) string {
 	switch x.(type) {
+	case *errorValue:
+		return "error"
 	case nil:
 		return "nil"
 	case bool:
@@ -89,7 +91,7 @@ func (ev *evaluator) help(args []any) any {
 			ev.tick(1 + len(key)/16)
 			if strings.HasPrefix(key, prefix) {
 				if len(catalog) >= ev.MaxCollection {
-					ev.fail("collection limit exceeded")
+					ev.raise(limitError("collection limit exceeded"))
 				}
 				catalog[key] = proc
 			}
@@ -112,9 +114,9 @@ var libraryFiles embed.FS
 // Bootstrap once, before a host can register capabilities. All runtimes
 // share these read-only procedures. Every invocation gets a fresh local
 // environment and consumes the caller's evaluation budget.
-var standardLibrary = loadStandardLibrary()
+var standardLibrary, standardBindings = loadStandardLibrary()
 
-func loadStandardLibrary() map[string]*procedure {
+func loadStandardLibrary() (map[string]*procedure, map[string]any) {
 	catalog := make(map[string]*procedure, len(builtins))
 	for _, b := range builtins {
 		name, _, _ := strings.Cut(b.signature, " ")
@@ -140,7 +142,8 @@ func loadStandardLibrary() map[string]*procedure {
 			panic(fmt.Errorf("mz: %s: %w", path, err))
 		}
 	}
-	return catalog
+	env.values = makeBindings(catalog)
+	return catalog, env.values
 }
 
 // Library files are ordinary Mazaa definitions with a one-line doc comment.
