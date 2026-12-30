@@ -7,7 +7,7 @@ var mapBuiltins = []builtin{
 	{"keys object", "Return sorted keys.", 1, 1, (*evaluator).keys},
 	{"values object", "Return values in sorted key order.", 1, 1, (*evaluator).values},
 
-	{"get-in data path", "Read a list of keys and indexes. Missing or nil intermediates return nil.", 2, 2, (*evaluator).getIn},
+	{"get-in data path [default]", "Follow keys and indexes. A missing path uses the default (nil if omitted).", 2, 3, (*evaluator).getIn},
 	{"set-in data path value", "Copy along an existing path and set its final key or index. An empty path replaces the root.", 3, 3, (*evaluator).setIn},
 	{"select-keys object keys", "Keep the specified fields, skipping absent keys.", 2, 2, (*evaluator).selectKeys},
 	{"omit object keys", "Remove the specified fields from a copy.", 2, 2, (*evaluator).omit},
@@ -18,11 +18,18 @@ var mapBuiltins = []builtin{
 
 func (ev *evaluator) getIn(args []any) any {
 	value := args[0]
-	for _, key := range ev.list(args[1]) {
+	path := ev.list(args[1])
+	for i, key := range path {
+		ev.tick(1)
 		if value == nil {
+			if len(args) == 3 {
+				return args[2]
+			}
 			return nil
 		}
-		ev.tick(1)
+		if i == len(path)-1 {
+			return ev.get(value, key, args[2:]...)
+		}
 		value = ev.get(value, key)
 	}
 	return value

@@ -10,22 +10,27 @@ import (
 var collectionBuiltins = []builtin{
 	{"contains xs item", "Test list membership, map key or substring.", 2, 2, (*evaluator).contains},
 	{"count xs", "List length, map size or Unicode code point count.", 1, 1, (*evaluator).count},
-	{"get xs key", "Read a field or zero-based list index, default nil.", 2, 2, func(ev *evaluator, a []any) any { return ev.get(a[0], a[1]) }},
+	{"get xs key [default]", "Read a key or zero-based index. Only absent entries use the default (nil if omitted).", 2, 3, func(ev *evaluator, a []any) any { return ev.get(a[0], a[1], a[2:]...) }},
 	{"set xs key value", "Copy and update a map or list.", 3, 3, (*evaluator).set},
 }
 
-func (ev *evaluator) get(x, key any) any {
+func (ev *evaluator) get(x, key any, fallback ...any) any {
 	switch v := x.(type) {
 	case map[string]any:
-		return v[ev.text(key)]
+		if item, ok := v[ev.text(key)]; ok {
+			return item
+		}
 	case []any:
 		i := ev.integer(key)
 		if i >= 0 && i < int64(len(v)) {
 			return v[i]
 		}
-		return nil
+	default:
+		ev.fail("get requires list or map")
 	}
-	ev.fail("get requires list or map")
+	if len(fallback) > 0 {
+		return fallback[0]
+	}
 	return nil
 }
 

@@ -107,7 +107,7 @@ func TestLimits(t *testing.T) {
 		{Config{MaxDepth: 20}, `(define f (lambda () (+ 1 (f)))) (f)`, "depth"},
 		{Config{MaxDepth: 2}, "[[[]]]", "depth"},
 		{Config{MaxSteps: 100}, "(range 10000)", "step"},
-		{Config{MaxSteps: 1000}, "(unique (range 100))", "step"},
+		{Config{MaxSteps: 1000}, "(unique (range 600))", "step"},
 		{Config{MaxCollection: 4}, "(range 5)", "collection"},
 		{Config{MaxString: 8}, `(strings.replace "abc" "" "xyz")`, "string"},
 		{Config{MaxOutput: 3}, `(print "abc")`, "output"},

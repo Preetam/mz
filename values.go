@@ -152,6 +152,11 @@ func (ev *evaluator) render(v any, raw bool) string {
 				ev.raise(err)
 			}
 			put(string(data))
+			// A float written as bare digits would parse as an exact integer,
+			// potentially different from the represented float above 2^53.
+			if _, ok := v.(float64); ok && !raw && !strings.ContainsAny(string(data), ".eE") {
+				put(".0")
+			}
 		}
 	}
 	encode(v, 0)

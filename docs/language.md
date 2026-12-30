@@ -210,7 +210,10 @@ retain location rules. JSON preserves only the offset.
 
 Collections are immutable. `(list a b)` builds `[a b]`. Pass `list` to
 `map` to wrap each element in a singleton list. Indexes are zero-based.
-Missing fields and out-of-range reads return nil. Invalid key types fail. List updates require
+Missing fields and out-of-range reads return nil. `get` and `get-in` accept
+an optional default for missing paths. A present final nil or false is
+preserved. Like other arguments, the default evaluates eagerly.
+Invalid key types fail. List updates require
 an existing index. Map updates may add keys. Strings count Unicode code
 points. `range` and `strings.slice` exclude their end.
 

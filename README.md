@@ -298,7 +298,7 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | Access | `count` `get` `set` `get-in` `set-in` `contains` |
 | Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` `frequencies` |
 | Lists | `list` `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
-| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `any` `all` |
+| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `index-by` `pluck` `unique` `unique-by` `any` `all` |
 | Strings | `strings.split` `strings.join` `strings.trim` `strings.lower` `strings.upper` `strings.replace` `strings.slice` `strings.repeat` `strings.fields` `strings.lines` |
 | String matching | `strings.starts-with` `strings.ends-with` `strings.trim-prefix` `strings.trim-suffix` `strings.index-of` |
 | Errors | `errors.new` `errors.is` `errors.wrap` `errors.unwrap` |
@@ -313,7 +313,9 @@ uses sorted keys. Sorts are stable and accept numbers, strings or times.
 of `"asc"` (default) or `"desc"`. Field names are literal map keys. Missing
 or nil sort keys raise an error. Equal keys retain input order in both directions.
 `group-by` also takes a field name or a function. Group keys must be
-strings. `unique` keeps first occurrences and can take quadratic work.
+strings. `index-by` builds a lookup map and rejects duplicate keys.
+`unique` keeps first occurrences. For large records use `unique-by` with
+a scalar field or function to avoid pairwise collection comparisons.
 `range` and `strings.slice` exclude the end. String `count`
 and `strings.slice` use Unicode code points.
 
