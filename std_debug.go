@@ -5,6 +5,7 @@ var debugBuiltins = []builtin{
 	{"assert condition [message]", "Fail if condition is false or nil.", 1, 2, (*evaluator).assert},
 	{"error message", "Abort evaluation with a message.", 1, 1, (*evaluator).failWithMessage},
 	{"source name", "Return a Mazaa library lambda as text, or nil for native code.", 1, 1, (*evaluator).source},
+	{"examples [name]", "List example names or return the source of a runnable program.", 0, 1, (*evaluator).examples},
 	{"help [name]", "Describe a function, list a namespace, or list all functions.", 0, 1, (*evaluator).help},
 }
 

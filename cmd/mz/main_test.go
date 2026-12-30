@@ -28,3 +28,24 @@ func TestOutputError(t *testing.T) {
 		}
 	}
 }
+
+func TestCommands(t *testing.T) {
+	for _, tc := range []struct {
+		args                   []string
+		input, output, failure string
+	}{
+		{[]string{"eval", `(print "ready") (+ 1 2)`}, "", "ready\n3\n", ""},
+		{[]string{"run", "../../examples/pipeline.mz"}, "", "50\n", ""},
+		{[]string{"eval", "(missing)"}, "", "", "undefined symbol"},
+		{[]string{"repl"}, "(+ 1\n", "mz> ... ", "expected )"},
+		{[]string{"run"}, "", "", "usage:"},
+	} {
+		t.Run(tc.args[0], func(t *testing.T) {
+			var out, diag strings.Builder
+			err := run(context.Background(), tc.args, strings.NewReader(tc.input), &out, &diag)
+			if (err == nil) != (tc.failure == "") || (err != nil && !strings.Contains(err.Error(), tc.failure)) || out.String() != tc.output || diag.Len() != 0 {
+				t.Fatalf("%v: output %q, diagnostics %q, error %v", tc.args, out.String(), diag.String(), err)
+			}
+		})
+	}
+}

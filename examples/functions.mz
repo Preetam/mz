@@ -1,0 +1,13 @@
+; A closure remembers lo and hi after between returns.
+(define between
+  (lambda (lo hi)
+    (lambda (x) (and (>= x lo) (<= x hi)))))
+
+(define scores [42 95 81 63 77 100])
+(define passing (filter scores (between 60 90)))
+(assert (= passing [81 63 77]))
+
+; List operations leave the original data available for later calls.
+{"all" (count scores)
+ "passing" (sort passing)
+ "mean" (mean passing)}

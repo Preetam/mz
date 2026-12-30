@@ -36,6 +36,22 @@ followed by the result and sends errors to stderr.
 ; {"count":2,"names":["Bob","Carol"],"revenue":800}
 ```
 
+## Learning Mazaa from examples
+
+Run `(examples)` to list the bundled programs. `(examples "analysis")`
+returns source text without executing it. A host can use `mz.Examples()`
+to get a copy of the same name-to-source map for its tool description.
+The binary includes all six programs and needs no access to the checkout.
+
+| Example | What it teaches |
+| --- | --- |
+| [analysis](examples/analysis.mz) | Parse JSON, summarize rows and rank results |
+| [functions](examples/functions.mz) | Capture bounds in a closure and check results with an assertion |
+| [sales](examples/sales.mz) | Turn a text report into totals by region |
+| [accounts](examples/accounts.mz) | Filter records and extract fields |
+| [pipeline](examples/pipeline.mz) | Thread a list through several calls |
+| [factorial](examples/factorial.mz) | Apply a recursive function over a range |
+
 ## Continuing a computation
 
 Run these as separate submissions to the same REPL or Go session.
@@ -270,7 +286,7 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` `repeat` `fields` `lines` |
 | String matching | `starts-with` `ends-with` `trim-prefix` `trim-suffix` `index-of` |
 | Resources | `session.resources` `resource.close` |
-| Diagnostics | `session.vars` `help` `source` `print` `assert` `error` |
+| Diagnostics | `session.vars` `help` `examples` `source` `print` `assert` `error` |
 
 Collections are immutable. List indexes start at zero. Missing reads yield nil.
 List updates require an existing index. Map traversal through keys and values
@@ -384,8 +400,16 @@ session lifetimes and only register capabilities they intend to expose.
 
 ## Development
 
+[CI](.github/workflows/ci.yml) checks pull requests and pushes to main on
+Go 1.22 and stable. It builds the CLI with CGO disabled, runs tests with
+coverage and runs vet. Stable also checks formatting, races and parser fuzzing.
+When adding a program to `examples/`, add its expected result to
+`examples_test.go`. Each program runs in a fresh session.
+
 ```sh
-go test ./...
+gofmt -l .
+CGO_ENABLED=0 go build ./cmd/mz
+go test -cover ./...
 go vet ./...
 go test -race ./...
 go test -run '^$' -bench BenchmarkStandardLibrary -benchmem

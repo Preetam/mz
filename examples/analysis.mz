@@ -1,0 +1,20 @@
+; Turn a JSON response into a ranked report.
+(define data
+  (json.parse "[{\"name\":\"Alice\",\"sales\":[10,25]},{\"name\":\"Bob\",\"sales\":[50,20]},{\"name\":\"Carol\",\"sales\":[]}]"))
+
+; A dotted path reads a map field. Use get for a computed key.
+(define summarize
+  (lambda (row)
+    (let ((total (sum row.sales)))
+      {"name" row.name "total" total})))
+
+; Each pipeline stage receives the previous result as its first argument.
+(define ranked
+  (-> data
+      (map summarize)
+      (filter (lambda (row) (> row.total 0)))
+      (sort-by "total" "desc")))
+
+{"leader" (first ranked)
+ "revenue" (sum (pluck ranked "total"))
+ "names" (pluck ranked "name")}

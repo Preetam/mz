@@ -3,7 +3,6 @@ package mz
 import (
 	"context"
 	"errors"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,21 +19,6 @@ func check(t *testing.T, s *Session, src, want string) {
 	got, err := s.rt.Format(ctx, r.Value)
 	if err != nil || got != want {
 		t.Fatalf("%s: got %q (%v), want %q", src, got, err, want)
-	}
-}
-
-func TestExamples(t *testing.T) {
-	for file, want := range map[string]string{
-		"accounts":  `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
-		"pipeline":  "50",
-		"sales":     `{"North":20,"South":24}`,
-		"factorial": "[1,2,6,24,120,720,5040]",
-	} {
-		src, err := os.ReadFile("examples/" + file + ".mz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		check(t, New(Config{}).NewSession(), string(src), want)
 	}
 }
 
