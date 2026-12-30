@@ -2,7 +2,7 @@ package mz
 
 func isSpecialForm(name string) bool {
 	switch name {
-	case "try", "with-resource", "run", "import", "if", "define", "lambda", "let", "do", "and", "or", "->":
+	case "try", "with-resource", "run", "import", "if", "cond", "define", "lambda", "let", "do", "and", "or", "->":
 		return true
 	}
 	return false
@@ -113,6 +113,18 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 			return ev.tailEval(args[1], env)
 		}
 		return ev.tailEval(args[2], env)
+	case "cond":
+		for _, clause := range args {
+			if clause.token != "(" || len(clause.children) != 2 {
+				ev.pos = clause.position
+				ev.fail("cond expects (test result) pairs")
+			}
+			test, result := clause.children[0], clause.children[1]
+			if truth(ev.eval(test, env)) {
+				return ev.tailEval(result, env)
+			}
+		}
+		return nil
 	case "and", "or":
 		return ev.shortCircuit(op, args, env)
 	case "->":

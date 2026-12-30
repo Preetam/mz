@@ -1,0 +1,11 @@
+(assert (= (cond) nil))
+(assert (= (cond (nil 1) (false 2)) nil))
+(assert (= (cond (false (error "skipped")) (0 42) ((error "too late") 3)) 42))
+(assert (= (cond (true false) (true 1)) false))
+(assert (= (cond (false 1) (true 2)) 2))
+(assert (try (do (cond (true)) false) (catch e (contains (str e) "(test result)"))))
+(assert (try (do (cond [true 1]) false) (catch e true)))
+
+; The selected result can tail-call beyond the default depth.
+(define countdown (lambda (n) (cond ((= n 0) "done") (true (countdown (- n 1))))))
+(assert (= (countdown 1000) "done"))

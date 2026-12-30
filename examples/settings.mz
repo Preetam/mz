@@ -4,9 +4,11 @@
   (lambda (path)
     (try (fs.read path)
       (catch err
-        (if (errors.is err fs.not-found)
-          "{}"
-          (error (errors.wrap err (str "cannot read " path))))))))
+        (cond
+          ((errors.is err fs.not-found) "{}")
+          ((errors.is err fs.permission)
+            (error (errors.wrap err (str "read access required for " path))))
+          (true (error err)))))))
 
 ; Parse outside the handler so corrupt JSON never falls back to defaults.
 (define settings (json.parse (read-settings "/data/settings.json")))

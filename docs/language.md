@@ -58,6 +58,10 @@ Special forms cannot be passed as values.
 * `(if test yes no)` evaluates the test and only the selected branch.
   `and` stops on a falsey value and `or` on a truthy one. Otherwise they return
   their last operand. Empty `and` returns true and empty `or` returns false.
+* `(cond (test result) ...)` evaluates tests in order. The first truthy
+  test selects its result and skips all remaining clauses. No match,
+  including an empty `cond`, returns nil. Use `(true fallback)` last for a
+  default and `do` for a result with multiple expressions.
 * `(-> input (f args ...) (g))` evaluates input once, then calls f with
   that value first, then calls g with the result. Stages must be ordinary
   calls. A pipeline with only an input returns it.
@@ -79,7 +83,7 @@ Syntax, data and file loads each have their own `MaxDepth` count.
 A separate stack guard caps pending expressions across calls at 4,096.
 
 Tail calls reuse a call frame. Tail positions include the final expression
-of a lambda, let, do or catch body, a selected if branch, the last operand
+of a lambda, let, do or catch body, a selected `if` or `cond` branch, the last operand
 of `and` or `or`, and the final pipeline stage. Protected expressions and
 resource bodies finish before their surrounding handler or cleanup exits.
 All calls consume steps, including tail calls.

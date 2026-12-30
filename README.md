@@ -196,7 +196,11 @@ Only a missing settings file selects defaults.
 (json.parse
   (try (fs.read "/data/settings.json")
     (catch err
-      (if (errors.is err fs.not-found) "{}" (error err)))))
+      (cond
+        ((errors.is err fs.not-found) "{}")
+        ((errors.is err fs.permission)
+          (error (errors.wrap err "read access required for settings")))
+        (true (error err))))))
 ```
 
 The catch body runs in a child scope only on failure. A normal false or nil
@@ -288,7 +292,7 @@ nil true false 42 3.14 "hello"
   subsequent definitions in that scope. This permits recursion. Calls create
   a fresh scope and require the exact parameter count.
   Tail calls use constant call-stack space, including mutual recursion.
-  Tail positions include the selected branch of `if`, the final expression of
+  Tail positions include the selected branch of `if` or `cond`, the final expression of
   a lambda, `let`, or `do`, the last operand of `and` or `or`, and the last
   pipeline stage. Every call still consumes steps and checks cancellation.
   Non-tail recursion remains subject to the depth limit.
@@ -296,6 +300,7 @@ nil true false 42 3.14 "hello"
   environment and runs the body in a child scope. `(do expr...)` sequences
   expressions in the current scope. Both return the last result.
 * Only nil and false are falsey. `(if test yes no)` evaluates one branch.
+  `(cond (test result) ...)` returns the first matching result or nil.
   `and` and `or` short-circuit and return the deciding operand. Empty calls
   to these forms return true and false respectively.
 * `(-> xs (filter f) (map g) (sum))` means `(sum (map (filter xs f) g))`.

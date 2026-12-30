@@ -106,7 +106,7 @@ func TestSettingsExample(t *testing.T) {
 	}
 	defer root.Close()
 	rt := mz.New(mz.Config{Workspace: workspace.Directory{Writer: root}})
-	if _, err := rt.Eval(t.Context(), src); !errors.Is(err, fs.ErrPermission) {
+	if _, err := rt.Eval(t.Context(), src); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "read access required") {
 		t.Fatalf("lost permission failure: %v", err)
 	}
 	ws := &workspace.Memory{}

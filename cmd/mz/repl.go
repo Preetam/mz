@@ -108,7 +108,7 @@ func (sh *shell) Do(line []rune, pos int) ([][]rune, int) {
 		start--
 	}
 	prefix := string(line[start:pos])
-	names := append(sh.session.Names(), strings.Fields(commands+" define lambda let if do and or -> try catch with-resource run import")...)
+	names := append(sh.session.Names(), strings.Fields(commands+" define lambda let if cond do and or -> try catch with-resource run import")...)
 	var out [][]rune
 	for _, name := range names {
 		if suffix, ok := strings.CutPrefix(name, prefix); ok {
