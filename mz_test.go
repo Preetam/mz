@@ -281,3 +281,31 @@ func TestParseErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestCallDepth(t *testing.T) {
+	s := New(Config{MaxDepth: 16}).NewSession()
+	defer s.Close()
+	// At the base case, 15 active lambdas and the comparison use 16 slots.
+	for _, body := range []string{"(+ 1 (f (- n 1)))", "(+ 1 (do (let () (f (- n 1)))))"} {
+		check(t, s, "(define f (lambda (n) (if (= n 0) 0 "+body+"))) (f 14)", "14")
+		if _, err := s.Eval(ctx, "(f 15)"); err == nil || !strings.Contains(err.Error(), "call depth limit") {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+}
+
+func TestRecursiveFactorial(t *testing.T) {
+	s := New(Config{}).NewSession()
+	defer s.Close()
+	check(t, s, `(define fact (lambda (n) (if (<= n 1) 1 (* n (fact (- n 1))))))
+ (= (fact 100) (reduce (range 1 101) * 1))`, "true")
+}
+
+func TestPendingExpressions(t *testing.T) {
+	// Each call leaves 32 additions pending, well below the parser limit.
+	body := strings.Repeat("(+ 1 ", 32) + "(f)" + strings.Repeat(")", 32)
+	_, err := New(Config{}).Eval(ctx, "(define f (lambda () "+body+")) (f)")
+	if err == nil || !strings.Contains(err.Error(), "pending expression depth limit") {
+		t.Fatal(err)
+	}
+}

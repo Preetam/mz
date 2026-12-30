@@ -49,7 +49,7 @@ func (ev *evaluator) badArgument(n int, want string, v any) {
 // Collect frames only on failure. Keep the entry call and the failing
 // tail call, without retaining intermediate calls or argument values.
 func (ev *evaluator) finishCall(old position, entry tailCall, current *tailCall) {
-	ev.depth--
+	ev.callDepth--
 	ev.pos = old
 	p := recover()
 	if p == nil {

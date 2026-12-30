@@ -400,7 +400,7 @@ indexes, and may add a final map key. An empty path refers to the root.
 | Config field | Default | Scope |
 | --- | ---: | --- |
 | MaxSteps | 1,000,000 | Work per evaluation |
-| MaxDepth | 256 | Parsing, evaluation stack and nested data |
+| MaxDepth | 256 | Active calls, file loads, syntax and data nesting, each counted separately |
 | MaxOutput | 65,536 | Bytes captured from print |
 | MaxCollection | 100,000 | Entries per collection or argument list |
 | MaxString | 1,048,576 | Bytes per string, including serialization |

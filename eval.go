@@ -45,17 +45,21 @@ func (ev *evaluator) tailSequence(expressions []expression, env *environment) an
 	return ev.tailEval(expressions[len(expressions)-1], env)
 }
 
+// The parser bounds each expression tree. Recursive calls can stack many
+// trees, so also bound the total number of pending expressions on Go's stack.
+const maxPendingExpressions = 4096
+
 func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	old := ev.pos
 	// Keep the call site for errors inside an embedded definition.
 	if env.library == nil {
 		ev.pos = exp.position
 	}
-	ev.depth++
-	if ev.depth > ev.MaxDepth {
-		ev.raise(limitError("evaluation depth limit exceeded"))
+	if ev.exprDepth >= maxPendingExpressions {
+		ev.raise(limitError("pending expression depth limit exceeded"))
 	}
-	defer func() { ev.pos = old; ev.depth-- }()
+	ev.exprDepth++
+	defer func() { ev.pos = old; ev.exprDepth-- }()
 	ev.tick(1)
 	children := exp.children
 	switch exp.token {
@@ -116,14 +120,15 @@ func (ev *evaluator) invoke(v any, args ...any) any {
 // including transitions between different mutually recursive functions.
 func (ev *evaluator) runCall(call tailCall) any {
 	old := ev.pos
-	ev.depth++
+	ev.callDepth++
 	defer ev.finishCall(old, call, &call)
+	if ev.callDepth > ev.MaxDepth {
+		ev.pos = call.pos
+		ev.raise(limitError("call depth limit exceeded"))
+	}
 	for {
 		ev.pos = call.pos
 		ev.tick(1)
-		if ev.depth > ev.MaxDepth {
-			ev.raise(limitError("call depth limit exceeded"))
-		}
 		f := ev.function(call.callee)
 		result := f.call(ev, call.args)
 		next, ok := result.(tailCall)

@@ -18,7 +18,7 @@ type Config struct {
 	Workspace           Workspace                 // Optional filesystem shared by sessions of this runtime.
 
 	MaxSteps      int // Work budget, including collection and string processing.
-	MaxDepth      int // Parser nesting, evaluation stack and nested values.
+	MaxDepth      int // Independent limits on active calls, file loads, syntax and data nesting.
 	MaxOutput     int // Bytes captured from print.
 	MaxCollection int // Elements per collection.
 	MaxString     int // Bytes per string.

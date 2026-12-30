@@ -119,6 +119,10 @@ func (ev *evaluator) load(op string, args []expression, env *environment) any {
 	if ev.loading[name] {
 		ev.fail("circular load of %s", name)
 	}
+	// run and import are special forms, so they do not enter runCall.
+	if len(ev.loading) >= ev.MaxDepth {
+		ev.raise(limitError("load depth limit exceeded"))
+	}
 	ev.loading[name] = true
 	defer delete(ev.loading, name)
 	old := ev.pos

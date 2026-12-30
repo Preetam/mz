@@ -12,13 +12,13 @@ import (
 type evaluator struct {
 	resources *Resources
 	budget
-	pos               position
-	depth             int
-	out               strings.Builder
-	bindings, modules map[string]any
-	loading           map[string]bool
-	funcs             map[string]*procedure
-	globals           map[string]any // Session bindings only, never lambda or let locals.
+	pos                  position
+	callDepth, exprDepth int
+	out                  strings.Builder
+	bindings, modules    map[string]any
+	loading              map[string]bool
+	funcs                map[string]*procedure
+	globals              map[string]any // Session bindings only, never lambda or let locals.
 }
 
 func (r *Runtime) newEvaluator(ctx context.Context) *evaluator {

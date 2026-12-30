@@ -73,6 +73,11 @@ Special forms cannot be passed as values.
 (let ((x 30)) [(read-x) x])  ; [20,30]
 ```
 
+Each active function call, including a built-in or callback, counts once
+toward `MaxDepth`. Arguments evaluate before the callee takes a slot.
+Syntax, data and file loads each have their own `MaxDepth` count.
+A separate stack guard caps pending expressions across calls at 4,096.
+
 Tail calls reuse a call frame. Tail positions include the final expression
 of a lambda, let, do or catch body, a selected if branch, the last operand
 of `and` or `or`, and the final pipeline stage. Protected expressions and
