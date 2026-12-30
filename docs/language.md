@@ -93,8 +93,8 @@ minimum int64 with remainder zero. For example, `(div -7 2)` returns -3
 and `(% -7 2)` returns -1.
 
 `bits.and`, `bits.or`, `bits.xor` and `bits.not` operate on the 64-bit
-two's-complement representation. `bits.shl` discards high bits and
-`bits.shr` extends the sign. Counts must be nonnegative integers. Counts
+two's-complement representation. `bits.shift-left` discards high bits and
+`bits.shift-right` extends the sign. Counts must be nonnegative integers. Counts
 of 64 or more yield zero except when shifting a negative number right,
 which yields -1.
 
