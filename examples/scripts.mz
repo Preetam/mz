@@ -1,11 +1,14 @@
-; A module returns a map. Only the returned fields are public.
-(fs.write "stats.mz"
+; Persist the module, the input and a report that can run in a new session.
+(fs.write "lib/stats.mz"
   "(define spread (lambda (xs) (- (max xs) (min xs)))) {\"spread\" spread}")
-(define stats (import "stats.mz"))
+(fs.write "data/samples.json" (json.stringify [15 5 30]))
 
-; A script runs in the caller's scope and can use the imported module.
-(fs.write "report.mz" "(stats.spread samples)")
-(define samples [15 5 30])
-(define result (run "report.mz"))
+; Paths in the saved report resolve beside the report itself.
+(fs.write "reports/report.mz"
+  (str "(define stats (import \"../lib/stats.mz\"))\n"
+       "(define samples (json.parse (fs.read \"../data/samples.json\")))\n"
+       "(stats.spread samples)"))
+
+(define result (run "reports/report.mz"))
 (assert (= result 25))
 result

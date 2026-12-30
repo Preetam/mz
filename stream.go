@@ -1,0 +1,103 @@
+package mz
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"unicode/utf8"
+)
+
+// Keep the reader inside the call. No open handle escapes into a session.
+type stream struct {
+	io.ReadCloser
+	ev *evaluator
+}
+
+func (s stream) read(p []byte) (n int, err error) {
+	defer recoverHostPanic("workspace read", &err)
+	return s.ReadCloser.Read(p)
+}
+
+func (s stream) Read(p []byte) (n int, err error) {
+	if err = s.ev.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err = s.read(p)
+	if n < 0 || n > len(p) {
+		return 0, errors.New("invalid workspace read count")
+	}
+	// A parser can replace an underlying read error with a syntax error.
+	// Abort here so limits always bypass catch.
+	s.ev.tick(1 + n/16)
+	return n, err
+}
+
+func (s stream) Close() (err error) {
+	defer recoverHostPanic("workspace close", &err)
+	return s.ReadCloser.Close()
+}
+
+type nextRecord func() (any, error)
+
+func (ev *evaluator) linesFrom(in io.Reader) nextRecord {
+	scanner := bufio.NewScanner(in)
+	// Allow a full line plus CRLF, even with a small configured limit.
+	scanner.Buffer(nil, ev.MaxString+2)
+	return func() (any, error) {
+		ok := scanner.Scan()
+		if err := scanner.Err(); err != nil {
+			if errors.Is(err, bufio.ErrTooLong) {
+				ev.raise(fmt.Errorf("line exceeds MaxString (%d bytes): %w", ev.MaxString, ErrWorkspaceLimit))
+			}
+			return nil, err
+		}
+		if !ok {
+			return nil, io.EOF
+		}
+		if !utf8.Valid(scanner.Bytes()) {
+			ev.fail("invalid UTF-8")
+		}
+		return ev.str(scanner.Text()), nil
+	}
+}
+
+func (ev *evaluator) reduceLines(a []any) any { return ev.reduceFile(a, ev.linesFrom) }
+func (ev *evaluator) reduceCSV(a []any) any   { return ev.reduceFile(a, ev.csvRows) }
+
+func (ev *evaluator) reduceFile(a []any, records func(io.Reader) nextRecord) any {
+	name, f, acc := ev.filename(a[0]), ev.function(a[1]), a[2]
+	file, err := ev.Workspace.(WorkspaceOpener).Open(ev.ctx, name)
+	if err != nil {
+		ev.raise(fmt.Errorf("%s: %w", name, err))
+	}
+	in := stream{file, ev}
+	record := 1
+	defer func() {
+		failure := recover()
+		closeErr := in.Close()
+		if e, ok := failure.(evalFailure); ok {
+			e.err.Cause = fmt.Errorf("%s: record %d: %w", name, record, e.err.Cause)
+			if closeErr != nil {
+				e.err.Cause = errors.Join(e.err.Cause, closeErr)
+			}
+		}
+		if failure != nil {
+			panic(failure)
+		}
+		if closeErr != nil {
+			ev.raise(fmt.Errorf("%s: %w", name, closeErr))
+		}
+	}()
+	next := records(in)
+	for ; ; record++ {
+		row, err := next()
+		if err == io.EOF {
+			return acc
+		}
+		if err != nil {
+			ev.raise(err)
+		}
+		acc = ev.invoke(f, acc, row)
+	}
+}

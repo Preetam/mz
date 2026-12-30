@@ -3,6 +3,7 @@ package workspace
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"maps"
 	"slices"
@@ -16,7 +17,7 @@ import (
 // Directories exist while they contain files.
 type Memory struct {
 	mu    sync.RWMutex
-	files map[string]string
+	files map[string]*strings.Builder
 }
 
 func (m *Memory) Read(ctx context.Context, name string, maxBytes int) (string, error) {
@@ -26,12 +27,35 @@ func (m *Memory) Read(ctx context.Context, name string, maxBytes int) (string, e
 	if !ok {
 		return "", fs.ErrNotExist
 	}
-	if len(text) > maxBytes {
+	if text.Len() > maxBytes {
 		return "", mz.ErrWorkspaceLimit
 	}
-	return text, ctx.Err()
+	return text.String(), ctx.Err()
 }
+
+func (m *Memory) Open(ctx context.Context, name string) (io.ReadCloser, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	b, ok := m.files[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	// Builder only appends. Existing readers keep a stable snapshot.
+	return io.NopCloser(strings.NewReader(b.String())), nil
+}
+
 func (m *Memory) Write(ctx context.Context, name, text string) error {
+	return m.write(ctx, name, text, false)
+}
+
+func (m *Memory) Append(ctx context.Context, name, text string) error {
+	return m.write(ctx, name, text, true)
+}
+
+func (m *Memory) write(ctx context.Context, name, text string, appendText bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -41,16 +65,22 @@ func (m *Memory) Write(ctx context.Context, name, text string) error {
 		return fs.ErrInvalid
 	}
 	if m.files == nil {
-		m.files = make(map[string]string)
+		m.files = make(map[string]*strings.Builder)
 	}
-	for f := range m.files {
-		if strings.HasPrefix(f, name+"/") || strings.HasPrefix(name, f+"/") {
-			return fs.ErrExist
+	if m.files[name] == nil {
+		for f := range m.files {
+			if strings.HasPrefix(f, name+"/") || strings.HasPrefix(name, f+"/") {
+				return fs.ErrExist
+			}
 		}
 	}
-	m.files[name] = text
+	if !appendText || m.files[name] == nil {
+		m.files[name] = new(strings.Builder)
+	}
+	m.files[name].WriteString(text)
 	return nil
 }
+
 func (m *Memory) Remove(ctx context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -63,6 +93,7 @@ func (m *Memory) Remove(ctx context.Context, name string) error {
 	delete(m.files, name)
 	return nil
 }
+
 func (m *Memory) List(ctx context.Context, name string, maxEntries int) ([]string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

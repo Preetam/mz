@@ -1,15 +1,29 @@
-; An absent file is expected on the first run. Preserve all other failures.
-(define data
-  (try (json.parse (fs.read "sales.json"))
-    (catch err
-      (if (errors.is err fs.not-found)
-        [{"region" "East" "amount" 25} {"region" "West" "amount" 40}]
-        (error err)))))
+; Aggregate read-only CSV exports into one report. Keep only region totals.
+(define files
+  (-> (fs.list "/data")
+      (filter (lambda (name) (strings.ends-with name ".csv")))))
+(assert (not (empty? files)) "no CSV exports in /data")
 
-(define summary
-  (-> data
-      (group-by "region")
-      (map-values (lambda (rows) (sum (pluck rows "amount"))))))
+(define add-sale
+  (lambda (totals row)
+    (let ((region (strings.trim (first row))) (cents (number (get row 1))))
+      (assert (not (empty? region)) "missing region")
+      (assert (= (type cents) "integer") "expected integer cents")
+      (set totals region (+ (get totals region 0) cents)))))
 
-(fs.write "summary.json" (json.stringify summary))
-(json.parse (fs.read "summary.json"))
+; nil marks the start of each file. Validate the header before using indexes.
+(define add-file
+  (lambda (totals name)
+    (define step
+      (lambda (acc row)
+        (if acc
+          (add-sale acc row)
+          (do (assert (= row ["region" "cents"]) "expected region,cents")
+              totals))))
+    (or (csv.reduce (str "/data/" name) step nil)
+        (error (str "empty CSV: " name)))))
+
+; Publish only after every input passes. /reports may be write-only.
+(define summary (reduce files add-file {}))
+(fs.write "/reports/sales/summary.json" (json.stringify summary))
+summary

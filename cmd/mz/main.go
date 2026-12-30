@@ -13,13 +13,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	_ "time/tzdata" // Support systems without a zone database.
 
 	"github.com/Preetam/mz"
 	"github.com/Preetam/mz/workspace"
 )
 
 const maxSource = 1 << 20
-const usage = "usage: mz repl | mz eval 'expression' | mz run file.mz  [flags after command: --allow-read=DIR --allow-write=DIR]"
+const usage = "usage: mz repl | mz eval 'expression' | mz run file.mz  [flags after command: --allow-read=DIR --allow-write=DIR --max-steps=N --max-string=N]"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
@@ -62,6 +63,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 	}
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	flags.SetOutput(diag)
+	steps := flags.Int("max-steps", 0, "evaluation budget (default 1000000)")
+	stringBytes := flags.Int("max-string", 0, "bytes per string or CSV record (default 1048576)")
 	read := flags.String("allow-read", "", "read from a local directory")
 	write := flags.String("allow-write", "", "write and remove files in a local directory")
 	argv := args[1:]
@@ -77,6 +80,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 			return nil
 		}
 		return err
+	}
+	if *steps < 0 || *stringBytes < 0 {
+		return errors.New("limits must be nonnegative")
 	}
 	args = flags.Args()
 	if !(cmd == "repl" && len(args) == 0 || (cmd == "eval" || cmd == "run") && len(args) == 1) {
@@ -105,7 +111,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		sourcePrefix = rp
 		ws = workspace.Directory{Reader: reader, Writer: writer, ReadPrefix: rp, WritePrefix: wp}
 	}
-	rt := mz.New(mz.Config{MaxSource: maxSource, Workspace: ws})
+	rt := mz.New(mz.Config{MaxSteps: *steps, MaxString: *stringBytes, MaxSource: maxSource, Workspace: ws})
 	sh := shell{rt: rt, session: rt.NewSession(), out: out, diag: diag}
 	defer func() { sh.session.Close() }()
 	switch cmd {

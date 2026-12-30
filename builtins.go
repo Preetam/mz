@@ -5,8 +5,10 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A negative maximum accepts any number of arguments above the minimum.
@@ -20,7 +22,7 @@ type builtin struct {
 
 var builtins = slices.Concat(
 	bitBuiltins, errorBuiltins, coreBuiltins, collectionBuiltins, listBuiltins, mapBuiltins,
-	textBuiltins, numberBuiltins, jsonBuiltins, debugBuiltins, sessionBuiltins,
+	textBuiltins, numberBuiltins, timeBuiltins, csvBuiltins, jsonBuiltins, debugBuiltins, sessionBuiltins,
 )
 
 var coreBuiltins = []builtin{
@@ -33,7 +35,7 @@ var coreBuiltins = []builtin{
 
 	{"not x", "True for nil and false.", 1, 1, func(ev *evaluator, a []any) any { return !truth(a[0]) }},
 	{"type x", "Return the type name.", 1, 1, func(ev *evaluator, a []any) any { return typeName(a[0]) }},
-	{"str x", "Convert a value to display text.", 1, 1, func(ev *evaluator, a []any) any { return ev.render(a[0], true) }},
+	{"str values...", "Join display text without separators. With no arguments return an empty string.", 0, -1, (*evaluator).stringify},
 	{"number x", "Parse numeric text or return a number.", 1, 1, func(ev *evaluator, a []any) any { return ev.number(a[0]) }},
 }
 
@@ -50,7 +52,9 @@ func typeName(x any) string {
 		return "nil"
 	case bool:
 		return "boolean"
-	case int64:
+	case time.Time:
+		return "time"
+	case int64, *big.Int:
 		return "integer"
 	case float64:
 		return "float"

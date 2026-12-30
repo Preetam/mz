@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
+	"time"
 	"unicode/utf8"
 )
 
@@ -79,6 +81,12 @@ func (ev *evaluator) convert(v any, dir direction, depth int) any {
 			ev.fail("cannot import a function from Go")
 		}
 		return v
+	case time.Time:
+		// Keep the location, but remove the process-local monotonic reading.
+		if dir == fromHost {
+			return ev.defaultTime(x.Round(0))
+		}
+		return ev.checkedTime(x.Round(0))
 	case nil, bool, int64:
 		return v
 	case float64:
@@ -104,6 +112,15 @@ func (ev *evaluator) convert(v any, dir direction, depth int) any {
 			out[key] = ev.convert(item, dir, depth+1)
 		}
 		return out
+	case *big.Int:
+		if x == nil {
+			ev.fail("nil integer")
+		}
+		if x.BitLen() > maxIntegerBits {
+			ev.raise(limitError("integer size limit exceeded"))
+		}
+		ev.tick(len(x.Bits()))
+		return compact(new(big.Int).Set(x))
 	case json.Number:
 		return ev.number(string(x))
 	}
@@ -117,6 +134,7 @@ func (ev *evaluator) convert(v any, dir direction, depth int) any {
 		if r.Uint() <= math.MaxInt64 {
 			return int64(r.Uint())
 		}
+		return new(big.Int).SetUint64(r.Uint())
 	case reflect.Float32, reflect.Float64:
 		return ev.finite(r.Float())
 	case reflect.String:

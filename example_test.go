@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 
 	"github.com/Preetam/mz"
 )
@@ -13,11 +14,16 @@ func double(_ context.Context, args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, errors.New("expected one argument")
 	}
-	n, ok := args[0].(int64)
-	if !ok {
+	var n big.Int
+	switch x := args[0].(type) {
+	case int64:
+		n.SetInt64(x)
+	case *big.Int:
+		n.Set(x)
+	default:
 		return nil, errors.New("expected an integer")
 	}
-	return 2 * n, nil
+	return n.Mul(&n, big.NewInt(2)), nil
 }
 
 func ExampleRuntime_Register() {

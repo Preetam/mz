@@ -1,6 +1,6 @@
 package mz
 
-// Bit operations use the same signed 64-bit representation as arithmetic.
+// Bit operations require signed 64-bit operands.
 // Right shift extends the sign, including for counts of 64 or greater.
 var bitBuiltins = []builtin{
 	{"bits.and x y", "Bitwise AND.", 2, 2, integers(func(x, y int64) int64 { return x & y })},

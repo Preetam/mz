@@ -1,21 +1,31 @@
 package mz
 
-import "slices"
+import (
+	"math/big"
+	"slices"
+	"time"
+)
 
 var listBuiltins = []builtin{
+	{"list values...", "Build a list from the arguments, as in (map xs list).", 0, -1, func(ev *evaluator, a []any) any {
+		ev.size(len(a))
+		return append([]any{}, a...)
+	}},
 	{"range [start] stop [step]", "Integers from start (default 0) up to exclusive stop. Default step 1.", 1, 3, (*evaluator).integerRange},
 	{"concat lists...", "Concatenate lists.", 0, -1, (*evaluator).concat},
 	{"take xs n", "First n elements.", 2, 2, (*evaluator).take},
 	{"drop xs n", "Skip first n elements.", 2, 2, (*evaluator).drop},
 
 	{"reduce xs f initial", "Fold left using (f accumulator item).", 3, 3, (*evaluator).reduce},
+	{"index-by xs key", "Build a lookup map by string field or function. Duplicate keys fail.", 2, 2, (*evaluator).indexBy},
 	{"group-by xs key", "Group by a string field or a function returning a string.", 2, 2, (*evaluator).groupBy},
-	{"sort xs", "Stable ascending order of numbers or strings.", 1, 1, (*evaluator).sorted},
+	{"sort xs", "Sort numbers, strings or times in ascending order. Ties are stable.", 1, 1, (*evaluator).sorted},
 	{"sort-by xs key [order]", "Stable sort by a field name or function. Order is asc (default) or desc.", 2, 3, (*evaluator).sorted},
 	{"map xs f", "Apply f to each element.", 2, 2, (*evaluator).mapList},
 	{"filter xs predicate", "Keep matching elements.", 2, 2, (*evaluator).filter},
 	{"pluck xs key", "Read key from each element.", 2, 2, (*evaluator).pluck},
 	{"find xs predicate", "First matching item or nil.", 2, 2, (*evaluator).find},
+	{"unique-by xs key", "Keep the first item for each distinct field or computed key.", 2, 2, (*evaluator).unique},
 	{"unique xs", "Keep first occurrence of each distinct item.", 1, 1, (*evaluator).unique},
 
 	{"reverse xs", "Return a list in reverse order.", 1, 1, (*evaluator).reverse},
@@ -135,6 +145,21 @@ func (ev *evaluator) reduce(args []any) any {
 	return v
 }
 
+func (ev *evaluator) indexBy(args []any) any {
+	xs := ev.list(args[0])
+	ev.size(len(xs))
+	key := ev.selector("index-by", args[1])
+	out := make(map[string]any, len(xs))
+	for i, item := range xs {
+		k := ev.text(key(i, item))
+		if _, exists := out[k]; exists {
+			ev.fail("index-by item %d has duplicate key %q", i, k)
+		}
+		out[k] = item
+	}
+	return out
+}
+
 func (ev *evaluator) groupBy(args []any) any {
 	xs := ev.list(args[0])
 	ev.size(len(xs))
@@ -240,7 +265,7 @@ func (ev *evaluator) concat(args []any) any {
 	return out
 }
 
-// Both sorting and grouping accept a literal field or a computed key.
+// Keyed operations accept a literal field or a computed key.
 func (ev *evaluator) selector(op string, key any) func(int, any) any {
 	switch k := key.(type) {
 	case string:
@@ -304,15 +329,48 @@ func (ev *evaluator) sorted(args []any) any {
 }
 
 func (ev *evaluator) unique(a []any) any {
+	xs := ev.list(a[0])
+	ev.size(len(xs))
+	var key func(int, any) any
+	if len(a) == 2 {
+		key = ev.selector("unique-by", a[1])
+	}
+	seen := make(map[any]bool)
+	var collections []any
 	out := []any{}
 items:
-	for _, item := range ev.list(a[0]) {
-		for _, seen := range out {
-			if ev.equal(seen, item, 0) {
-				continue items
-			}
+	for i, item := range xs {
+		k := item
+		if key != nil {
+			k = key(i, item)
 		}
-		out = append(out, item)
+		// Normalize scalar keys so Go map lookup agrees with Mazaa equality.
+		// Containers still need recursive comparison, including opaque leaves.
+		switch x := exactInteger(k).(type) {
+		case []any, map[string]any:
+			for _, prev := range collections {
+				if ev.equal(prev, x, 0) {
+					continue items
+				}
+			}
+			collections = append(collections, x)
+			out = append(out, item)
+			continue
+		case time.Time:
+			k = x.UTC()
+		case *big.Int:
+			type integerKey string
+			ev.tick(len(x.Bits()))
+			k = integerKey(x.Text(16))
+		case string:
+			k = ev.str(x)
+		default:
+			k = x
+		}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, item)
+		}
 	}
 	return out
 }

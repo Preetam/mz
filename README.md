@@ -12,14 +12,21 @@ Only the CLI uses a third-party terminal editor (readline).
 
 ## Try it
 
+Try the latest tagged release with Go 1.24 or later.
+
 ```sh
-go build -o mz ./cmd/mz
-./mz eval '(+ 1 2)'
-./mz run examples/accounts.mz
-./mz run examples/factorial.mz
-./mz run examples/pipeline.mz
-./mz run examples/sales.mz
-./mz repl
+go run github.com/Preetam/mz/cmd/mz@latest repl
+go run github.com/Preetam/mz/cmd/mz@latest eval '(+ 1 2)'
+```
+
+To run the checked-out version, start in the repository root.
+
+```sh
+go run ./cmd/mz repl
+go run ./cmd/mz run examples/accounts.mz
+go run ./cmd/mz run examples/factorial.mz
+go run ./cmd/mz run examples/pipeline.mz
+go run ./cmd/mz run examples/sales.mz
 ```
 
 The REPL keeps definitions between submissions and prompts with `...` for
@@ -50,11 +57,12 @@ Run `(examples)` to list the bundled programs. `(examples "analysis")`
 returns source text without executing it. A host can use `mz.Examples()`
 to get a copy of the same name-to-source map for its tool description.
 The workspace and scripts examples require a writable workspace.
-The binary includes all eight programs and needs no access to the checkout.
+The CLI bundles the programs. The [CSV report](#processing-large-files) needs input files.
 
 | Example | What it teaches |
 | --- | --- |
-| [workspace](examples/workspace.mz) | Handle missing input and save a JSON summary |
+| [settings](examples/settings.mz) | Recover from a missing file and preserve permission and JSON errors |
+| [workspace](examples/workspace.mz) | Stream CSV exports into a report with separate read and write grants |
 | [scripts](examples/scripts.mz) | Load a module and run a script in the caller’s scope |
 | [analysis](examples/analysis.mz) | Parse JSON, summarize rows and rank results |
 | [functions](examples/functions.mz) | Capture bounds in a closure and check results with an assertion |
@@ -77,9 +85,9 @@ place flags after the command and before its argument.
 
 ```sh
 mkdir -p data reports
-./mz repl --allow-read=./data --allow-write=./reports
-./mz eval --allow-read=. '(fs.list "/examples")'
-./mz run --allow-read=. examples/accounts.mz
+go run ./cmd/mz repl --allow-read=./data --allow-write=./reports
+go run ./cmd/mz eval --allow-read=. '(fs.list "/examples")'
+go run ./cmd/mz run --allow-read=. examples/accounts.mz
 ```
 
 Each flag accepts one existing directory. A named directory mounts at its
@@ -92,7 +100,8 @@ Reading the entry script with `mz run` grants no additional file access.
 Directory mounts use Go's `os.Root` to prevent paths or symlinks escaping a
 grant. Use dedicated directories of regular files. Avoid devices, sensitive
 hard links, bind mounts and directories writable by untrusted processes.
-Writes replace file contents directly. Create parent directories first.
+Writes replace file contents directly. Writes and appends create missing
+parents inside the grant. The mount itself must already exist.
 
 ## Workspaces and modules
 
@@ -134,14 +143,64 @@ are implicit. Workspace operations handle UTF-8 text.
 * Nested execution shares the caller's cancellation, step, depth and output
   limits. Each source file is subject to MaxSource. `fs.read` uses MaxString.
 
-## Errors and cleanup
+### Processing large files
+
+`fs.read` returns one string (1 MiB by default). Use `csv.reduce` for large
+CSV files and `fs.reduce-lines` for logs or JSON Lines. Both call
+`(f accumulator record)` in file order. Only the accumulator needs to survive
+between calls. Keep it small. Building a list with repeated `append` copies
+the entire list each time.
+
+Try the [report](examples/workspace.mz) from the checkout using fresh input
+and output directories.
+
+```sh
+mkdir -p data reports
+printf 'region,cents\nEast,25\n"West, US",40\n' > data/jan.csv
+printf 'region,cents\nEast,-2\n' > data/feb.csv
+go run ./cmd/mz run --allow-read=data --allow-write=reports examples/workspace.mz
+cat reports/sales/summary.json
+# {"East":23,"West, US":40}
+```
+
+The report validates each header, uses integer cents and writes once after
+all inputs pass. A bad amount gives the filename and record number. Previous
+writes survive later failures. File replacement is not atomic.
 
 ```lisp
-(try (json.parse (fs.read "config.json"))
-  (catch err
-    (if (errors.is err fs.not-found)
-      {}
-      (error err))))
+; Count failed requests without building a list of events.
+(fs.reduce-lines "/data/events.jsonl"
+  (lambda (n line)
+    (if (>= (get (json.parse line) "status") 500) (+ n 1) n))
+  0)
+```
+
+Streaming keeps the per-string and per-collection limits. Total work still
+counts. For larger jobs, set `--max-steps=50000000` after the CLI command or
+set `Config.MaxSteps`. Use `--max-string=N` or `Config.MaxString` for wider
+records. N is in bytes. See [data processing limits](docs/stdlib.md).
+
+Both supplied backends support streaming and `(fs.append path text)`.
+Custom workspaces opt in with `mz.WorkspaceOpener` and `mz.WorkspaceAppender`.
+Enforce the same grants in Open and Append as in Read and Write, including
+when embedding an existing backend. Check `(help "fs")` and `(help "csv")`
+for available operations. The host can still deny individual paths.
+
+## Errors and cleanup
+
+Run [settings.mz](examples/settings.mz) with `go run ./cmd/mz run --allow-read=data examples/settings.mz`.
+Only a missing settings file selects defaults.
+
+
+```lisp
+(json.parse
+  (try (fs.read "/data/settings.json")
+    (catch err
+      (cond
+        ((errors.is err fs.not-found) "{}")
+        ((errors.is err fs.permission)
+          (error (errors.wrap err "read access required for settings")))
+        (true (error err))))))
 ```
 
 The catch body runs in a child scope only on failure. A normal false or nil
@@ -233,7 +292,7 @@ nil true false 42 3.14 "hello"
   subsequent definitions in that scope. This permits recursion. Calls create
   a fresh scope and require the exact parameter count.
   Tail calls use constant call-stack space, including mutual recursion.
-  Tail positions include the selected branch of `if`, the final expression of
+  Tail positions include the selected branch of `if` or `cond`, the final expression of
   a lambda, `let`, or `do`, the last operand of `and` or `or`, and the last
   pipeline stage. Every call still consumes steps and checks cancellation.
   Non-tail recursion remains subject to the depth limit.
@@ -241,6 +300,7 @@ nil true false 42 3.14 "hello"
   environment and runs the body in a child scope. `(do expr...)` sequences
   expressions in the current scope. Both return the last result.
 * Only nil and false are falsey. `(if test yes no)` evaluates one branch.
+  `(cond (test result) ...)` returns the first matching result or nil.
   `and` and `or` short-circuit and return the deciding operand. Empty calls
   to these forms return true and false respectively.
 * `(-> xs (filter f) (map g) (sum))` means `(sum (map (filter xs f) g))`.
@@ -249,17 +309,18 @@ nil true false 42 3.14 "hello"
   `math.sqrt` means `(get math "sqrt")`. Host registration constructs ordinary
   namespace maps. A lexical binding shadows an entire namespace. Use `get`
   for literal keys containing dots. Binding names cannot contain dots.
-* Integer arithmetic uses Go int64 wraparound. Mixed arithmetic and division
-  use float64. Integer `div` truncates toward zero and `%` retains the dividend’s sign. Zero divisors and non-finite numbers
-  fail. Equality compares nested data by value and functions by identity.
-  JSON integer tokens retain int64 precision. Integral floats may serialize
+* Integer arithmetic is exact up to 4096 bits. Mixed arithmetic and division
+  use float64. `div` truncates toward zero and `%` retains the dividend’s
+  sign. Zero divisors and non-finite numbers fail.
+* Equality compares nested data by value and functions by identity.
+  JSON integer tokens retain full precision. Integral floats may serialize
   as integers.
 
 ## Function discovery
 
 Use global functions for arithmetic, conversions and collection pipelines.
 Use `(help "strings")` and `(help "math")` to explore the string and math libraries.
-The global `str` function converts a value to display text.
+`str` joins display values without separators. `(str 225 "m")` returns `"225m"`.
 
 ```lisp
 (-> "  tea coffee  " (strings.fields) (map strings.upper) (strings.join ", ")) ; "TEA, COFFEE"
@@ -282,29 +343,34 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | --- | --- |
 | Numbers | `+` `-` `*` `/` `div` `%` `abs` `min` `max` `sum` `mean` `square` |
 | Bits | `bits.and` `bits.or` `bits.xor` `bits.not` `bits.shift-left` `bits.shift-right` |
+| Time | `time.parse` `time.format` `time.weekday` `time.duration` `time.format-duration` `time.hours` `time.minutes` `time.seconds` `time.milliseconds` `time.microseconds` `time.add` `time.sub` `time.add-date` `time.days-between` `time.unix` `time.from-unix` |
 | Math | `math.floor` `math.ceil` `math.round` `math.sqrt` `math.pow` `math.log` `math.exp` `math.clamp` |
 | Functions | `identity` `compose` `complement` |
 | Predicates | `empty?` `=` `!=` `<` `>` `<=` `>=` `not` |
 | Conversion | `type` `str` `number` `json.parse` `json.stringify` |
 | Access | `count` `get` `set` `get-in` `set-in` `contains` |
 | Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` `frequencies` |
-| Lists | `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
-| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `any` `all` |
+| Lists | `list` `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
+| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `index-by` `pluck` `unique` `unique-by` `any` `all` |
 | Strings | `strings.split` `strings.join` `strings.trim` `strings.lower` `strings.upper` `strings.replace` `strings.slice` `strings.repeat` `strings.fields` `strings.lines` |
 | String matching | `strings.starts-with` `strings.ends-with` `strings.trim-prefix` `strings.trim-suffix` `strings.index-of` |
 | Errors | `errors.new` `errors.is` `errors.wrap` `errors.unwrap` |
-| Workspace (optional) | `fs.list` `fs.read` `fs.write` `fs.remove` |
+| CSV | `csv.parse` `csv.stringify` |
+| Workspace (optional) | `fs.list` `fs.read` `fs.write` `fs.remove` `fs.append` `fs.reduce-lines` `csv.reduce` |
 | Resources | `session.resources` `resource.close` |
 | Diagnostics | `session.vars` `help` `examples` `source` `print` `assert` `error` |
 
 Collections are immutable. List indexes start at zero. Missing reads yield nil.
 List updates require an existing index. Map traversal through keys and values
-uses sorted keys. Sorts are stable and accept numeric or string keys.
+uses sorted keys. Sorts are stable and accept numbers, strings or times.
 `sort-by` accepts a string field name or a function and an optional order
 of `"asc"` (default) or `"desc"`. Field names are literal map keys. Missing
 or nil sort keys raise an error. Equal keys retain input order in both directions.
-`group-by` also takes a field name or a function. Group keys must be strings. Unique keeps first occurrences using deep comparisons
-and can take quadratic work. `range` and `strings.slice` exclude the end. String `count`
+`group-by` also takes a field name or a function. Group keys must be
+strings. `index-by` builds a lookup map and rejects duplicate keys.
+`unique` keeps first occurrences. For large records use `unique-by` with
+a scalar field or function to avoid pairwise collection comparisons.
+`range` and `strings.slice` exclude the end. String `count`
 and `strings.slice` use Unicode code points.
 
 ```lisp
@@ -381,7 +447,7 @@ indexes, and may add a final map key. An empty path refers to the root.
 - `strings.fields` splits on runs of Unicode whitespace. `strings.lines` recognizes LF and
   CRLF and preserves interior blank lines. `strings.index-of` returns a code point
   index or nil. `strings.repeat` takes a nonnegative integer.
-- `math.floor`, `math.ceil` and `math.round` preserve the input numeric type. Ties round
+- `math.floor`, `math.ceil` and `math.round` return integers. Ties round
   away from zero. `math.clamp` uses inclusive bounds. `math.sqrt`, `math.pow`, `math.log`
   (natural logarithm) and `math.exp` use float64 and reject non-finite results.
 
@@ -390,7 +456,7 @@ indexes, and may add a final map key. An empty path refers to the root.
 | Config field | Default | Scope |
 | --- | ---: | --- |
 | MaxSteps | 1,000,000 | Work per evaluation |
-| MaxDepth | 256 | Parsing, evaluation stack and nested data |
+| MaxDepth | 256 | Active calls, file loads, syntax and data nesting, each counted separately |
 | MaxOutput | 65,536 | Bytes captured from print |
 | MaxCollection | 100,000 | Entries per collection or argument list |
 | MaxString | 1,048,576 | Bytes per string, including serialization |
@@ -400,8 +466,9 @@ indexes, and may add a final map key. An empty path refers to the root.
 Nonpositive settings select defaults. Steps charge for parsing, calls, loops,
 comparisons, string processing and host-boundary copies. Cancellation is
 cooperative. Native handlers must observe their context and bound their own
-work. The interpreter has no ambient access to files, networking, a shell,
-environment variables or dynamic Go execution.
+work. Programs have no general access to files, networking, a shell,
+environment variables or dynamic Go execution. Named time zones use Go’s
+`time.LoadLocation`, which can consult `ZONEINFO` and system zone files.
 
 This is an application-level sandbox. It offers no hard memory or process
 isolation. Definitions can accumulate across evaluations. Hosts should limit

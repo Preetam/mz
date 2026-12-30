@@ -112,3 +112,13 @@ func TestWorkspacePanic(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDepth(t *testing.T) {
+	s := mz.New(mz.Config{Workspace: &workspace.Memory{}, MaxDepth: 2}).NewSession()
+	defer s.Close()
+	eval(t, s, `(fs.write "a" "(run \"b\")") (fs.write "b" "(import \"c\")") (fs.write "c" "42")`)
+	wantError(t, s, `(run "a")`, "load depth limit")
+	if got := eval(t, s, `(run "b")`); got != int64(42) {
+		t.Fatalf("got %v", got)
+	}
+}

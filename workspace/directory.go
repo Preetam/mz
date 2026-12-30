@@ -40,22 +40,31 @@ func resolve(ctx context.Context, root *os.Root, prefix, name string) (string, e
 	return filepath.Localize(name)
 }
 
-func (d Directory) Read(ctx context.Context, name string, maxBytes int) (string, error) {
+func (d Directory) Open(ctx context.Context, name string) (io.ReadCloser, error) {
 	p, err := resolve(ctx, d.Reader, d.ReadPrefix, name)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	stat, err := d.Reader.Stat(p)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !stat.Mode().IsRegular() {
-		return "", fs.ErrInvalid
-	}
-	if stat.Size() > int64(maxBytes) {
-		return "", mz.ErrWorkspaceLimit
+		return nil, fs.ErrInvalid
 	}
 	f, err := d.Reader.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	// Do not chase new data when a callback appends to the input.
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(f, stat.Size()), f}, nil
+}
+
+func (d Directory) Read(ctx context.Context, name string, maxBytes int) (string, error) {
+	f, err := d.Open(ctx, name)
 	if err != nil {
 		return "", err
 	}
@@ -68,12 +77,22 @@ func (d Directory) Read(ctx context.Context, name string, maxBytes int) (string,
 }
 
 func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if name == "." && d.Reader != nil && d.ReadPrefix != "" {
 		return []string{d.ReadPrefix}, nil
 	}
 	p, err := resolve(ctx, d.Reader, d.ReadPrefix, name)
 	if err != nil {
 		return nil, err
+	}
+	st, err := d.Reader.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() {
+		return nil, fs.ErrInvalid
 	}
 	f, err := d.Reader.Open(p)
 	if err != nil {
@@ -91,6 +110,14 @@ func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]str
 }
 
 func (d Directory) Write(ctx context.Context, name, text string) error {
+	return d.write(ctx, name, text, os.O_TRUNC)
+}
+
+func (d Directory) Append(ctx context.Context, name, text string) error {
+	return d.write(ctx, name, text, os.O_APPEND)
+}
+
+func (d Directory) write(ctx context.Context, name, text string, mode int) error {
 	p, err := resolve(ctx, d.Writer, d.WritePrefix, name)
 	if err != nil {
 		return err
@@ -102,7 +129,21 @@ func (d Directory) Write(ctx context.Context, name, text string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	f, err := d.Writer.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	// Create missing parents under the write grant, never through os.MkdirAll.
+	if errors.Is(err, fs.ErrNotExist) {
+		for i, r := range p {
+			if r != filepath.Separator {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := d.Writer.Mkdir(p[:i], 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+		}
+	}
+	f, err := d.Writer.OpenFile(p, os.O_WRONLY|os.O_CREATE|mode, 0600)
 	if err != nil {
 		return err
 	}

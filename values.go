@@ -1,6 +1,7 @@
 package mz
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (ev *evaluator) function(value any) *procedure {
@@ -43,6 +45,10 @@ func (ev *evaluator) object(v any) map[string]any {
 }
 
 func (ev *evaluator) integer(v any) int64 {
+	v = exactInteger(v)
+	if _, large := v.(*big.Int); large {
+		ev.fail("expected integer fitting int64")
+	}
 	x, ok := v.(int64)
 	if !ok {
 		ev.fail("expected integer, got %s", typeName(v))
@@ -81,6 +87,8 @@ func (ev *evaluator) write(b *strings.Builder, s string) {
 func (ev *evaluator) render(v any, raw bool) string {
 	if raw {
 		switch x := v.(type) {
+		case time.Time:
+			return ev.str(x.Format(time.RFC3339Nano))
 		case string:
 			return ev.str(x)
 		case nil:
@@ -95,6 +103,11 @@ func (ev *evaluator) render(v any, raw bool) string {
 	encode = func(v any, d int) {
 		ev.checkDepth(d)
 		switch x := v.(type) {
+		case time.Time:
+			put(strconv.Quote(x.Format(time.RFC3339Nano)))
+		case *big.Int:
+			ev.tick(len(x.Bits()))
+			put(x.String())
 		case []any:
 			put("[")
 			for i, y := range x {
@@ -139,6 +152,11 @@ func (ev *evaluator) render(v any, raw bool) string {
 				ev.raise(err)
 			}
 			put(string(data))
+			// A float written as bare digits would parse as an exact integer,
+			// potentially different from the represented float above 2^53.
+			if _, ok := v.(float64); ok && !raw && !strings.ContainsAny(string(data), ".eE") {
+				put(".0")
+			}
 		}
 	}
 	encode(v, 0)
@@ -147,13 +165,31 @@ func (ev *evaluator) render(v any, raw bool) string {
 
 // Parse integer tokens first. Falling back to a float on integer overflow
 // would silently round large IDs during a JSON round trip.
-func parseNumber(s string) (any, error) {
+func (b *budget) parseNumber(s string) (any, error) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err == nil {
 		return n, nil
 	}
 	if errors.Is(err, strconv.ErrRange) && !strings.ContainsAny(s, ".eE") {
-		return nil, errors.New("integer out of range")
+		digits := strings.TrimLeft(s, "+-0")
+		// 4096 bits need at most 1234 decimal digits. Bound text before SetString.
+		if len(digits) > 1234 {
+			return nil, limitError("integer size limit exceeded")
+		}
+		if err := b.charge(len(digits)); err != nil {
+			return nil, err
+		}
+		z, ok := new(big.Int).SetString(digits, 10)
+		if !ok {
+			return nil, strconv.ErrSyntax
+		}
+		if z.BitLen() > maxIntegerBits {
+			return nil, limitError("integer size limit exceeded")
+		}
+		if s[0] == '-' {
+			z.Neg(z)
+		}
+		return compact(z), nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if errors.Is(err, strconv.ErrRange) {
@@ -176,7 +212,7 @@ func (ev *evaluator) number(v any) any {
 	if !ok {
 		ev.fail("expected number")
 	}
-	n, err := parseNumber(strings.TrimSpace(ev.str(s)))
+	n, err := ev.parseNumber(strings.TrimSpace(ev.str(s)))
 	if errors.Is(err, strconv.ErrSyntax) {
 		ev.fail("expected number")
 	}
@@ -190,6 +226,10 @@ func (ev *evaluator) real(v any) float64 {
 	switch x := v.(type) {
 	case float64:
 		return x
+	case *big.Int:
+		ev.tick(len(x.Bits()))
+		f, _ := x.Float64()
+		return ev.finite(f)
 	case int64:
 		return float64(x)
 	}
@@ -199,7 +239,7 @@ func (ev *evaluator) real(v any) float64 {
 
 func numeric(v any) bool {
 	switch v.(type) {
-	case int64, float64:
+	case int64, *big.Int, float64:
 		return true
 	}
 	return false
@@ -207,36 +247,38 @@ func numeric(v any) bool {
 
 func (ev *evaluator) compare(a, b any) int {
 	ev.tick(1)
-	if s, ok := a.(string); ok {
-		return strings.Compare(ev.str(s), ev.text(b))
-	}
-	if x, ok := a.(int64); ok {
-		if y, ok := b.(int64); ok {
-			if x < y {
-				return -1
-			}
-			if x > y {
-				return 1
-			}
-			return 0
+	switch x := a.(type) {
+	case time.Time:
+		if y, ok := b.(time.Time); ok {
+			return x.Compare(y)
 		}
-		return new(big.Float).SetInt64(x).Cmp(big.NewFloat(ev.real(b)))
+		ev.fail("cannot compare time with %s", typeName(b))
+	case string:
+		return strings.Compare(ev.str(x), ev.text(b))
+	case int64:
+		if y, ok := b.(int64); ok {
+			return cmp.Compare(x, y)
+		}
 	}
-	if _, ok := b.(int64); ok && numeric(a) {
+	if isInteger(a) {
+		if isInteger(b) {
+			return ev.operand(a).Cmp(ev.operand(b))
+		}
+		// Converting the integer to float64 could erase differences above 2^53.
+		return new(big.Float).SetInt(ev.operand(a)).Cmp(big.NewFloat(ev.real(b)))
+	}
+	if isInteger(b) && numeric(a) {
 		return -ev.compare(b, a)
 	}
-	x, y := ev.real(a), ev.real(b)
-	if x < y {
-		return -1
-	}
-	if x > y {
-		return 1
-	}
-	return 0
+	return cmp.Compare(ev.real(a), ev.real(b))
 }
 
 func (ev *evaluator) equal(a, b any, d int) bool {
 	ev.checkDepth(d)
+	if x, ok := a.(time.Time); ok {
+		y, ok := b.(time.Time)
+		return ok && x.Equal(y)
+	}
 	if numeric(a) && numeric(b) {
 		return ev.compare(a, b) == 0
 	}
@@ -271,18 +313,13 @@ func (ev *evaluator) equal(a, b any, d int) bool {
 }
 
 func (ev *evaluator) calc(op string, a, b any) any {
-	x, i := a.(int64)
-	y, j := b.(int64)
-	if i && j {
-		switch op {
-		case "-":
-			return x - y
-		case "*":
-			return x * y
-		}
+	if op != "/" && isInteger(a) && isInteger(b) {
+		return ev.integerOp(op, a, b)
 	}
 	u, v := ev.real(a), ev.real(b)
 	switch op {
+	case "+":
+		return ev.finite(u + v)
 	case "-":
 		return ev.finite(u - v)
 	case "*":
@@ -294,4 +331,15 @@ func (ev *evaluator) calc(op string, a, b any) any {
 		return ev.finite(u / v)
 	}
 	panic("unknown arithmetic operator")
+}
+
+func (ev *evaluator) stringify(args []any) any {
+	if len(args) == 1 {
+		return ev.render(args[0], true)
+	}
+	var b strings.Builder
+	for _, v := range args {
+		ev.write(&b, ev.render(v, true))
+	}
+	return b.String()
 }

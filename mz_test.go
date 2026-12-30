@@ -107,7 +107,7 @@ func TestLimits(t *testing.T) {
 		{Config{MaxDepth: 20}, `(define f (lambda () (+ 1 (f)))) (f)`, "depth"},
 		{Config{MaxDepth: 2}, "[[[]]]", "depth"},
 		{Config{MaxSteps: 100}, "(range 10000)", "step"},
-		{Config{MaxSteps: 1000}, "(unique (range 100))", "step"},
+		{Config{MaxSteps: 1000}, "(unique (range 600))", "step"},
 		{Config{MaxCollection: 4}, "(range 5)", "collection"},
 		{Config{MaxString: 8}, `(strings.replace "abc" "" "xyz")`, "string"},
 		{Config{MaxOutput: 3}, `(print "abc")`, "output"},
@@ -269,7 +269,7 @@ func TestParseErrors(t *testing.T) {
 		{"[1", 3, true},
 		{"[α )", 4, false},
 		{"  \"abc", 3, true},
-		{"9223372036854775808", 1, false},
+		{strings.Repeat("9", 1235), 1, false},
 		{"1e9999", 1, false},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
@@ -279,5 +279,33 @@ func TestParseErrors(t *testing.T) {
 				t.Fatalf("got %v, want column %d, incomplete %t", err, tc.column, tc.incomplete)
 			}
 		})
+	}
+}
+
+func TestCallDepth(t *testing.T) {
+	s := New(Config{MaxDepth: 16}).NewSession()
+	defer s.Close()
+	// At the base case, 15 active lambdas and the comparison use 16 slots.
+	for _, body := range []string{"(+ 1 (f (- n 1)))", "(+ 1 (do (let () (f (- n 1)))))"} {
+		check(t, s, "(define f (lambda (n) (if (= n 0) 0 "+body+"))) (f 14)", "14")
+		if _, err := s.Eval(ctx, "(f 15)"); err == nil || !strings.Contains(err.Error(), "call depth limit") {
+			t.Fatalf("%s: %v", body, err)
+		}
+	}
+}
+
+func TestRecursiveFactorial(t *testing.T) {
+	s := New(Config{}).NewSession()
+	defer s.Close()
+	check(t, s, `(define fact (lambda (n) (if (<= n 1) 1 (* n (fact (- n 1))))))
+ (= (fact 100) (reduce (range 1 101) * 1))`, "true")
+}
+
+func TestPendingExpressions(t *testing.T) {
+	// Each call leaves 32 additions pending, well below the parser limit.
+	body := strings.Repeat("(+ 1 ", 32) + "(f)" + strings.Repeat(")", 32)
+	_, err := New(Config{}).Eval(ctx, "(define f (lambda () "+body+")) (f)")
+	if err == nil || !strings.Contains(err.Error(), "pending expression depth limit") {
+		t.Fatal(err)
 	}
 }

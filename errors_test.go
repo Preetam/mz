@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Preetam/mz"
@@ -146,5 +147,30 @@ func TestDiagnostics(t *testing.T) {
 	var loc *mz.Error
 	if !errors.As(err, &loc) || len(loc.Trace) != 8 {
 		t.Fatal(err)
+	}
+}
+
+func TestPipelineRecovery(t *testing.T) {
+	rt := mz.New(mz.Config{MaxDepth: 12})
+	result, err := rt.Eval(t.Context(), `
+ (define trace (lambda (x) (print x) x))
+ (define fail (lambda (x) (error "stop")))
+ (define attempt (lambda (n)
+   (try (-> (trace n) (+ 1) (trace) (fail) (trace))
+        (catch err (if (= n 0) "done" (attempt (- n 1)))))))
+ (attempt 20)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Value != "done" {
+		t.Fatalf("got %v", result.Value)
+	}
+	var want strings.Builder
+	for n := 20; n >= 0; n-- {
+		fmt.Fprintln(&want, n)
+		fmt.Fprintln(&want, n+1)
+	}
+	if result.Output != want.String() {
+		t.Fatalf("unexpected evaluation order: %q", result.Output)
 	}
 }

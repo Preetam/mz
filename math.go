@@ -7,17 +7,17 @@ var numberBuiltins = []builtin{
 	{"* numbers...", "Multiply numbers.", 0, -1, arithmetic("*")},
 	{"- x rest...", "Negate x or subtract the remaining numbers.", 1, -1, arithmetic("-")},
 	{"/ x y rest...", "Divide from left to right, returning a float.", 2, -1, arithmetic("/")},
-	{"div x y", "Integer quotient truncated toward zero.", 2, 2, division(false)},
-	{"% x y", "Remainder with the dividend's sign.", 2, 2, division(true)},
+	{"div x y", "Integer quotient truncated toward zero.", 2, 2, division("div")},
+	{"% x y", "Remainder with the dividend's sign.", 2, 2, division("%")},
 
 	{"abs x", "Absolute value.", 1, 1, (*evaluator).abs},
-	{"min xs", "Smallest number or string in a list.", 1, 1, extreme("min")},
-	{"max xs", "Largest number or string in a list.", 1, 1, extreme("max")},
+	{"min xs", "Smallest value in a list of numbers, strings or times.", 1, 1, extreme("min")},
+	{"max xs", "Largest value in a list of numbers, strings or times.", 1, 1, extreme("max")},
 	{"sum xs", "Sum a list of numbers.", 1, 1, (*evaluator).sum},
 
 	{"math.floor x", "Round down to an integer value.", 1, 1, rounding(math.Floor)},
 	{"math.ceil x", "Round up to an integer value.", 1, 1, rounding(math.Ceil)},
-	{"math.round x", "Round to nearest, ties away from zero.", 1, 1, rounding(math.Round)},
+	{"math.round x", "Round to the nearest integer, ties away from zero.", 1, 1, rounding(math.Round)},
 	{"math.sqrt x", "Square root.", 1, 1, (*evaluator).sqrt},
 	{"math.pow x y", "Raise x to the power y.", 2, 2, (*evaluator).pow},
 	{"math.log x", "Natural logarithm.", 1, 1, (*evaluator).log},
@@ -25,25 +25,25 @@ var numberBuiltins = []builtin{
 	{"math.clamp x lo hi", "Limit x to the inclusive bounds lo and hi.", 3, 3, (*evaluator).clamp},
 }
 
-// Integer operations never coerce a float, even when it is integral.
-func (ev *evaluator) integerArg(a []any, i int) int64 {
-	n, ok := a[i].(int64)
-	if !ok {
-		ev.badArgument(i+1, "integer", a[i])
+func (ev *evaluator) integerOperand(v any, i int) any {
+	n := exactInteger(v)
+	if !isInteger(n) {
+		ev.badArgument(i+1, "integer", v)
 	}
 	return n
 }
 
-func division(remainder bool) func(*evaluator, []any) any {
+func (ev *evaluator) integerArg(a []any, i int) int64 {
+	return ev.integer(ev.integerOperand(a[i], i))
+}
+
+func division(op string) func(*evaluator, []any) any {
 	return func(ev *evaluator, a []any) any {
-		x, y := ev.integerArg(a, 0), ev.integerArg(a, 1)
-		if y == 0 {
+		x, y := ev.integerOperand(a[0], 0), ev.integerOperand(a[1], 1)
+		if y == int64(0) {
 			ev.fail("division by zero")
 		}
-		if remainder {
-			return x % y
-		}
-		return x / y
+		return ev.integerOp(op, x, y)
 	}
 }
 
@@ -51,10 +51,10 @@ func division(remainder bool) func(*evaluator, []any) any {
 // for integers above 2^53. Integer inputs already have no fractional part.
 func rounding(round func(float64) float64) func(*evaluator, []any) any {
 	return func(ev *evaluator, args []any) any {
-		if n, ok := args[0].(int64); ok {
-			return n
+		if isInteger(args[0]) {
+			return args[0]
 		}
-		return round(ev.real(args[0]))
+		return exactInteger(round(ev.real(args[0])))
 	}
 }
 
@@ -104,10 +104,7 @@ func (ev *evaluator) clamp(a []any) any {
 func (ev *evaluator) abs(args []any) any {
 	x := args[0]
 
-	if x == int64(math.MinInt64) {
-		ev.fail("absolute value overflow")
-	}
-	if ev.real(x) < 0 {
+	if ev.compare(int64(0), x) > 0 {
 		return ev.calc("-", int64(0), x)
 	}
 	return x
@@ -137,23 +134,24 @@ func (ev *evaluator) sum(args []any) any {
 	return ev.add(xs, false)
 }
 
-// Keep the running total unboxed. Promote only at the first float so
-// integer additions before it retain their precision and wraparound.
+// Keep ordinary sums unboxed until the first overflow or non-int64 value.
 func (ev *evaluator) add(xs []any, arguments bool) any {
 	var total int64
 	for i, x := range xs {
 		if n, ok := x.(int64); ok {
-			ev.tick(1)
-			total += n
-			continue
+			if z, ok := addSmall(total, n); ok {
+				ev.tick(1)
+				total = z
+				continue
+			}
 		}
-		result := float64(total)
+		var result any = total
 		for j, y := range xs[i:] {
 			if arguments && !numeric(y) {
 				ev.badArgument(i+j+1, "number", y)
 			}
 			ev.tick(1)
-			result = ev.finite(result + ev.real(y))
+			result = ev.calc("+", result, y)
 		}
 		return result
 	}

@@ -2,6 +2,8 @@ package mz_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 func TestExamples(t *testing.T) {
 	want := map[string]string{
 		"workspace": `{"East":25,"West":40}`,
+		"settings":  `{"enabled":true,"limit":10}`,
 		"scripts":   "25",
 		"accounts":  `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
 		"analysis":  `{"leader":{"name":"Bob","total":70},"names":["Bob","Alice"],"revenue":105}`,
@@ -50,6 +53,9 @@ func TestExamples(t *testing.T) {
 				t.Fatalf("retrieving example: %v, %v", result.Value, err)
 			}
 			session := rt.NewSession()
+			if name == "workspace" {
+				eval(t, session, `(fs.write "/data/sales.csv" "region,cents\nEast,25\nWest,40\n")`)
+			}
 			defer session.Close()
 			checkExample(t, session, result.Value.(string), want[name])
 		})
@@ -90,4 +96,31 @@ func TestAgentGuide(t *testing.T) {
 	s := mz.New(mz.Config{}).NewSession()
 	defer s.Close()
 	checkExample(t, s, src, `["B"]`)
+}
+
+func TestSettingsExample(t *testing.T) {
+	src := mz.Examples()["settings"]
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	rt := mz.New(mz.Config{Workspace: workspace.Directory{Writer: root}})
+	if _, err := rt.Eval(t.Context(), src); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "read access required") {
+		t.Fatalf("lost permission failure: %v", err)
+	}
+	ws := &workspace.Memory{}
+	rt = mz.New(mz.Config{Workspace: ws})
+	if err := ws.Write(t.Context(), "data/settings.json", `{"enabled":false}`); err != nil {
+		t.Fatal(err)
+	}
+	s := rt.NewSession()
+	defer s.Close()
+	checkExample(t, s, src, `{"enabled":false,"limit":10}`)
+	if err := ws.Write(t.Context(), "data/settings.json", `{"enabled":`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Eval(t.Context(), src); err == nil || !strings.Contains(err.Error(), "JSON") {
+		t.Fatalf("lost parse failure: %v", err)
+	}
 }

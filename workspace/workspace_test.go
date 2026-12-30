@@ -89,3 +89,24 @@ func TestDirectoryIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamingBackends(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for name, w := range map[string]mz.Workspace{"disk": Directory{Reader: root, Writer: root}, "memory": &Memory{}} {
+		t.Run(name, func(t *testing.T) {
+			rt := mz.New(mz.Config{Workspace: w})
+			result, err := rt.Eval(t.Context(), `
+   (fs.append "logs/nested/events" "first\n")
+   (fs.reduce-lines "logs/nested/events"
+     (lambda (n line) (fs.append "logs/nested/events" "second\n") (+ n 1)) 0)
+   (fs.read "logs/nested/events")`)
+			if err != nil || result.Value != "first\nsecond\n" {
+				t.Fatal(result, err)
+			}
+		})
+	}
+}
