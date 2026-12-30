@@ -14,14 +14,14 @@ var numberBuiltins = []builtin{
 	{"max xs", "Largest number or string in a list.", 1, 1, extreme("max")},
 	{"sum xs", "Sum a list of numbers.", 1, 1, (*evaluator).sum},
 
-	{"floor x", "Round down to an integer value.", 1, 1, rounding(math.Floor)},
-	{"ceil x", "Round up to an integer value.", 1, 1, rounding(math.Ceil)},
-	{"round x", "Round to nearest, ties away from zero.", 1, 1, rounding(math.Round)},
-	{"sqrt x", "Square root.", 1, 1, (*evaluator).sqrt},
-	{"pow x y", "Raise x to the power y.", 2, 2, (*evaluator).pow},
-	{"log x", "Natural logarithm.", 1, 1, (*evaluator).log},
-	{"exp x", "Raise e to the power x.", 1, 1, (*evaluator).exp},
-	{"clamp x lo hi", "Limit x to the inclusive bounds lo and hi.", 3, 3, (*evaluator).clamp},
+	{"math.floor x", "Round down to an integer value.", 1, 1, rounding(math.Floor)},
+	{"math.ceil x", "Round up to an integer value.", 1, 1, rounding(math.Ceil)},
+	{"math.round x", "Round to nearest, ties away from zero.", 1, 1, rounding(math.Round)},
+	{"math.sqrt x", "Square root.", 1, 1, (*evaluator).sqrt},
+	{"math.pow x y", "Raise x to the power y.", 2, 2, (*evaluator).pow},
+	{"math.log x", "Natural logarithm.", 1, 1, (*evaluator).log},
+	{"math.exp x", "Raise e to the power x.", 1, 1, (*evaluator).exp},
+	{"math.clamp x lo hi", "Limit x to the inclusive bounds lo and hi.", 3, 3, (*evaluator).clamp},
 }
 
 // Converting an int64 to float64 just to round it would lose precision
@@ -38,7 +38,7 @@ func rounding(round func(float64) float64) func(*evaluator, []any) any {
 func (ev *evaluator) sqrt(a []any) any {
 	x := ev.real(a[0])
 	if x < 0 {
-		ev.fail("sqrt expects a nonnegative number")
+		ev.fail("math.sqrt expects a nonnegative number")
 	}
 	return ev.finite(math.Sqrt(x))
 }
@@ -51,7 +51,7 @@ func (ev *evaluator) pow(a []any) any {
 func (ev *evaluator) log(a []any) any {
 	x := ev.real(a[0])
 	if x <= 0 {
-		ev.fail("log expects a positive number")
+		ev.fail("math.log expects a positive number")
 	}
 	return ev.finite(math.Log(x))
 }
@@ -67,7 +67,7 @@ func (ev *evaluator) clamp(a []any) any {
 		}
 	}
 	if ev.compare(a[1], a[2]) > 0 {
-		ev.fail("clamp bounds are inverted")
+		ev.fail("math.clamp bounds are inverted")
 	}
 	if ev.compare(a[0], a[1]) < 0 {
 		return a[1]

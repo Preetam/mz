@@ -44,7 +44,7 @@ func TestMapTransformErrors(t *testing.T) {
 	}{
 		{Config{MaxCollection: 3}, `(set-in {"a" 1 "b" 2 "c" 3} ["d"] 4)`, "collection limit"},
 		{Config{MaxDepth: 6}, `(set-in [] (range 10) 1)`, "depth limit"},
-		{Config{MaxSteps: 200}, `(map-values (from-entries (zip (map (range 500) str) (range 500))) str)`, "step limit"},
+		{Config{MaxSteps: 200}, `(map-values (from-entries (zip (map (range 500) string) (range 500))) string)`, "step limit"},
 	} {
 		if _, err := New(tc.config).Eval(ctx, tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", tc.src, err)

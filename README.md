@@ -261,6 +261,15 @@ nil true false 42 3.14 "hello"
 
 ## Function discovery
 
+Use global functions for arithmetic, conversions and collection pipelines.
+Use `(help "str")` and `(help "math")` to explore the string and math libraries.
+The global `string` function converts a value to display text.
+
+```lisp
+(-> "  tea coffee  " (str.fields) (map str.upper) (str.join ", ")) ; "TEA, COFFEE"
+(-> [4 9 16] (map math.sqrt) (map string)) ; ["2","3","4"]
+```
+
 `(help)` returns the function catalog in name order, including host functions.
 `(help "json")` lists functions under `json.`, including nested namespaces.
 An exact function name takes precedence over a namespace. Unknown names
@@ -275,16 +284,17 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 
 | Group | Functions |
 | --- | --- |
-| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` `square` `floor` `ceil` `round` `sqrt` `pow` `log` `exp` `clamp` |
+| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` `square` |
+| Math | `math.floor` `math.ceil` `math.round` `math.sqrt` `math.pow` `math.log` `math.exp` `math.clamp` |
 | Functions | `identity` `compose` `complement` |
 | Predicates | `empty?` `=` `!=` `<` `>` `<=` `>=` `not` |
-| Conversion | `type` `str` `number` `json.parse` `json.stringify` |
+| Conversion | `type` `string` `number` `json.parse` `json.stringify` |
 | Access | `count` `get` `set` `get-in` `set-in` `contains` |
 | Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` `frequencies` |
 | Lists | `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
 | Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `any` `all` |
-| Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` `repeat` `fields` `lines` |
-| String matching | `starts-with` `ends-with` `trim-prefix` `trim-suffix` `index-of` |
+| Strings | `str.split` `str.join` `str.trim` `str.lower` `str.upper` `str.replace` `str.slice` `str.repeat` `str.fields` `str.lines` |
+| String matching | `str.starts-with` `str.ends-with` `str.trim-prefix` `str.trim-suffix` `str.index-of` |
 | Resources | `session.resources` `resource.close` |
 | Diagnostics | `session.vars` `help` `examples` `source` `print` `assert` `error` |
 
@@ -295,8 +305,8 @@ uses sorted keys. Sorts are stable and accept numeric or string keys.
 of `"asc"` (default) or `"desc"`. Field names are literal map keys. Missing
 or nil sort keys raise an error. Equal keys retain input order in both directions.
 `group-by` also takes a field name or a function. Group keys must be strings. Unique keeps first occurrences using deep comparisons
-and can take quadratic work. Range and slice exclude the end. String count
-and slice use Unicode code points.
+and can take quadratic work. `range` and `str.slice` exclude the end. String `count`
+and `str.slice` use Unicode code points.
 
 ```lisp
 (define times (lambda (n) (lambda (x) (* x n))))
@@ -369,12 +379,12 @@ indexes, and may add a final map key. An empty path refers to the root.
   input. `chunk` accepts a positive size and keeps the final partial chunk.
 - `any` and `all` evaluate predicates left to right and stop once the answer
   is known. On empty lists they return false and true respectively.
-- `fields` splits on runs of Unicode whitespace. `lines` recognizes LF and
-  CRLF and preserves interior blank lines. `index-of` returns a code point
-  index or nil. `repeat` takes a nonnegative integer.
-- `floor`, `ceil` and `round` preserve the input numeric type. Ties round
-  away from zero. `clamp` uses inclusive bounds. `sqrt`, `pow`, `log`
-  (natural logarithm) and `exp` use float64 and reject non-finite results.
+- `str.fields` splits on runs of Unicode whitespace. `str.lines` recognizes LF and
+  CRLF and preserves interior blank lines. `str.index-of` returns a code point
+  index or nil. `str.repeat` takes a nonnegative integer.
+- `math.floor`, `math.ceil` and `math.round` preserve the input numeric type. Ties round
+  away from zero. `math.clamp` uses inclusive bounds. `math.sqrt`, `math.pow`, `math.log`
+  (natural logarithm) and `math.exp` use float64 and reject non-finite results.
 
 ## Execution limits and trust
 

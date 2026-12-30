@@ -3,8 +3,8 @@
 
 (define sales
   (-> report
-      (lines)
-      (map fields)
+      (str.lines)
+      (map str.fields)
       (map (lambda (row)
              {"region" (first row) "amount" (number (last row))}))))
 

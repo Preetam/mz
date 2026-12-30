@@ -7,29 +7,29 @@ import (
 )
 
 var textBuiltins = []builtin{
-	{"split text separator", "Split a string into a list.", 2, 2, (*evaluator).split},
-	{"join xs separator", "Join strings.", 2, 2, (*evaluator).join},
-	{"trim text", "Strip surrounding whitespace.", 1, 1, func(ev *evaluator, a []any) any { return strings.TrimSpace(ev.text(a[0])) }},
-	{"upper text", "Convert to uppercase.", 1, 1, func(ev *evaluator, a []any) any { return ev.str(strings.ToUpper(ev.text(a[0]))) }},
-	{"lower text", "Convert to lowercase.", 1, 1, func(ev *evaluator, a []any) any { return ev.str(strings.ToLower(ev.text(a[0]))) }},
-	{"replace text old new", "Replace all literal occurrences.", 3, 3, (*evaluator).replace},
-	{"slice text start [end]", "Substring by code point, end exclusive.", 2, 3, (*evaluator).slice},
+	{"str.split text separator", "Split a string into a list.", 2, 2, (*evaluator).split},
+	{"str.join xs separator", "Join strings.", 2, 2, (*evaluator).join},
+	{"str.trim text", "Strip surrounding whitespace.", 1, 1, func(ev *evaluator, a []any) any { return strings.TrimSpace(ev.text(a[0])) }},
+	{"str.upper text", "Convert to uppercase.", 1, 1, func(ev *evaluator, a []any) any { return ev.str(strings.ToUpper(ev.text(a[0]))) }},
+	{"str.lower text", "Convert to lowercase.", 1, 1, func(ev *evaluator, a []any) any { return ev.str(strings.ToLower(ev.text(a[0]))) }},
+	{"str.replace text old new", "Replace all literal occurrences.", 3, 3, (*evaluator).replace},
+	{"str.slice text start [end]", "Substring by code point, end exclusive.", 2, 3, (*evaluator).slice},
 
-	{"starts-with text prefix", "Test whether text begins with prefix.", 2, 2, func(ev *evaluator, a []any) any {
+	{"str.starts-with text prefix", "Test whether text begins with prefix.", 2, 2, func(ev *evaluator, a []any) any {
 		return strings.HasPrefix(ev.text(a[0]), ev.text(a[1]))
 	}},
-	{"ends-with text suffix", "Test whether text ends with suffix.", 2, 2, func(ev *evaluator, a []any) any {
+	{"str.ends-with text suffix", "Test whether text ends with suffix.", 2, 2, func(ev *evaluator, a []any) any {
 		return strings.HasSuffix(ev.text(a[0]), ev.text(a[1]))
 	}},
-	{"index-of text substring", "Return the zero-based Unicode code point index of substring, or nil.", 2, 2, (*evaluator).indexOf},
-	{"repeat text n", "Repeat text n times.", 2, 2, (*evaluator).repeatText},
-	{"fields text", "Split text on Unicode whitespace.", 1, 1, (*evaluator).fields},
-	{"lines text", "Split text on LF or CRLF, omitting a trailing empty line.", 1, 1, (*evaluator).lines},
-	{"trim-prefix text prefix", "Remove prefix when text begins with it.", 2, 2, func(ev *evaluator, a []any) any {
+	{"str.index-of text substring", "Return the zero-based Unicode code point index of substring, or nil.", 2, 2, (*evaluator).indexOf},
+	{"str.repeat text n", "Repeat text n times.", 2, 2, (*evaluator).repeatText},
+	{"str.fields text", "Split text on Unicode whitespace.", 1, 1, (*evaluator).fields},
+	{"str.lines text", "Split text on LF or CRLF, omitting a trailing empty line.", 1, 1, (*evaluator).lines},
+	{"str.trim-prefix text prefix", "Remove prefix when text begins with it.", 2, 2, func(ev *evaluator, a []any) any {
 		s, prefix := ev.text(a[0]), ev.text(a[1])
 		return ev.str(strings.TrimPrefix(s, prefix))
 	}},
-	{"trim-suffix text suffix", "Remove suffix when text ends with it.", 2, 2, func(ev *evaluator, a []any) any {
+	{"str.trim-suffix text suffix", "Remove suffix when text ends with it.", 2, 2, func(ev *evaluator, a []any) any {
 		s, suffix := ev.text(a[0]), ev.text(a[1])
 		return ev.str(strings.TrimSuffix(s, suffix))
 	}},
@@ -47,7 +47,7 @@ func (ev *evaluator) indexOf(a []any) any {
 func (ev *evaluator) repeatText(a []any) any {
 	s, n := ev.text(a[0]), ev.integer(a[1])
 	if n < 0 {
-		ev.fail("repeat count must be nonnegative")
+		ev.fail("str.repeat count must be nonnegative")
 	}
 	if n == 0 || len(s) == 0 {
 		return ""
