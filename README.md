@@ -402,7 +402,8 @@ session lifetimes and only register capabilities they intend to expose.
 
 [CI](.github/workflows/ci.yml) checks pull requests and pushes to main on
 Go 1.22 and stable. It builds the CLI with CGO disabled, runs tests with
-coverage and runs vet. Stable also checks formatting, races and parser fuzzing.
+coverage and runs vet. Formatting uses Go 1.22 to keep the style consistent
+across releases. Stable also checks races and runs the parser fuzzer.
 When adding a program to `examples/`, add its expected result to
 `examples_test.go`. Each program runs in a fresh session.
 

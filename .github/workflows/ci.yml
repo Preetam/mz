@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         go: ['1.22.x', stable]
     steps:
@@ -29,7 +30,7 @@ jobs:
           go-version: ${{ matrix.go }}
           cache: false
       - name: Check formatting
-        if: matrix.go == 'stable'
+        if: matrix.go == '1.22.x'
         run: |
           files=$(gofmt -l .)
           if [ -n "$files" ]; then
