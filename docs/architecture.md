@@ -10,8 +10,9 @@
    with execution. An incomplete REPL submission runs no program code.
 3. [The evaluator](../eval.go) resolves a root through [lexical environments](../environment.go)
    and selects fields on ordinary maps. Closures retain scopes, never an old
-   evaluation context. Ordinary calls use a loop for tail positions. A
-   callback that needs its result before continuing starts a nested loop.
+   evaluation context. In tail position a form can
+   return a prepared call. The [call loop](../call.go) runs it in the same
+   frame. An expression that needs the result first starts a nested call.
 4. [The Go boundary](../host.go) copies collections, checks limits and
    validates handles. [Resources](../resource.go) belong to the session.
    A failed acquisition or value conversion rolls back newly opened handles.

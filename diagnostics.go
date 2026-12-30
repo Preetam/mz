@@ -46,34 +46,22 @@ func (ev *evaluator) badArgument(n int, want string, v any) {
 	panic(evalFailure{err})
 }
 
-// Collect frames only on failure. Keep the entry call and the failing
-// tail call, without retaining intermediate calls or argument values.
-func (ev *evaluator) finishCall(old position, entry tailCall, current *tailCall) {
-	ev.callDepth--
-	ev.pos = old
-	p := recover()
-	if p == nil {
-		return
-	}
-	if f, ok := p.(evalFailure); ok {
-		e := f.err
-		if len(e.Trace) == 0 && e.Argument > 0 && current.parts != nil {
-			// A pipeline supplies one implicit argument before the written ones.
-			i := e.Argument
-			if len(current.parts) == len(current.args) {
-				i--
-			}
-			if i > 0 && i < len(current.parts) {
-				pos := current.parts[i].position
-				e.File, e.Line, e.Column = pos.file, pos.line, pos.col
-			}
+func (e *Error) traceCall(entry, current tailCall) {
+	if len(e.Trace) == 0 && e.Argument > 0 && current.parts != nil {
+		// A pipeline supplies one implicit argument before the written ones.
+		i := e.Argument
+		if len(current.parts) == len(current.args) {
+			i--
 		}
-		e.addFrame(*current)
-		if entry.pos != current.pos {
-			e.addFrame(entry)
+		if i > 0 && i < len(current.parts) {
+			pos := current.parts[i].position
+			e.File, e.Line, e.Column = pos.file, pos.line, pos.col
 		}
 	}
-	panic(p)
+	e.addFrame(current)
+	if entry.pos != current.pos {
+		e.addFrame(entry)
+	}
 }
 
 func (e *Error) addFrame(c tailCall) {

@@ -10,39 +10,26 @@ func isSpecialForm(name string) bool {
 
 func truth(v any) bool { return v != nil && v != false }
 
-func (ev *evaluator) sequence(expressions []expression, env *environment) any {
-	var v any
-	for _, exp := range expressions {
-		v = ev.eval(exp, env)
-	}
-	return v
-}
-
-// A tail call carries evaluated arguments back to runCall. It never escapes
-// into a binding, a collection, or a native handler.
-type tailCall struct {
-	pos    position
-	callee any
-	parts  []expression
-	args   []any
-}
-
-// Use eval whenever the caller still has work to do with the result.
-// Only tail positions can pass an unevaluated call back to the current loop.
+// eval always returns a value. In tail position, the caller can instead
+// return the result of tailEval directly and let runCall reuse its frame.
 func (ev *evaluator) eval(exp expression, env *environment) any {
-	result := ev.tailEval(exp, env)
-	if call, ok := result.(tailCall); ok {
-		return ev.runCall(call)
-	}
-	return result
+	return ev.complete(ev.tailEval(exp, env))
 }
 
-func (ev *evaluator) tailSequence(expressions []expression, env *environment) any {
-	if len(expressions) == 0 {
+func (ev *evaluator) sequence(body []expression, env *environment) any {
+	return ev.complete(ev.tailSequence(body, env))
+}
+
+// Only the last expression can pass a call back to the enclosing function.
+func (ev *evaluator) tailSequence(body []expression, env *environment) any {
+	if len(body) == 0 {
 		return nil
 	}
-	ev.sequence(expressions[:len(expressions)-1], env)
-	return ev.tailEval(expressions[len(expressions)-1], env)
+	last := len(body) - 1
+	for _, exp := range body[:last] {
+		ev.eval(exp, env)
+	}
+	return ev.tailEval(body[last], env)
 }
 
 // The parser bounds each expression tree. Recursive calls can stack many
@@ -59,7 +46,10 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 		ev.raise(limitError("pending expression depth limit exceeded"))
 	}
 	ev.exprDepth++
-	defer func() { ev.pos = old; ev.exprDepth-- }()
+	defer func() {
+		ev.exprDepth--
+		ev.pos = old
+	}()
 	ev.tick(1)
 	children := exp.children
 	switch exp.token {
@@ -94,64 +84,6 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	return v
 }
 
-// Evaluate arguments left to right. Pipeline stages supply the first
-// argument as an already computed value, which may itself be nil.
-func (ev *evaluator) prepareCall(parts []expression, env *environment, prefix ...any) tailCall {
-	callee := ev.eval(parts[0], env)
-	n := len(prefix) + len(parts) - 1
-	ev.size(n)
-	args := make([]any, len(prefix), n)
-	copy(args, prefix)
-	for _, arg := range parts[1:] {
-		args = append(args, ev.eval(arg, env))
-	}
-	if env.library != nil {
-		parts = nil
-	}
-	return tailCall{pos: ev.pos, callee: callee, args: args, parts: parts}
-}
-
-// Higher-order built-ins need a completed result for each callback.
-func (ev *evaluator) invoke(v any, args ...any) any {
-	return ev.runCall(tailCall{pos: ev.pos, callee: v, args: args})
-}
-
-// A chain of tail calls occupies one depth slot. Charge every iteration,
-// including transitions between different mutually recursive functions.
-func (ev *evaluator) runCall(call tailCall) any {
-	old := ev.pos
-	ev.callDepth++
-	defer ev.finishCall(old, call, &call)
-	if ev.callDepth > ev.MaxDepth {
-		ev.pos = call.pos
-		ev.raise(limitError("call depth limit exceeded"))
-	}
-	for {
-		ev.pos = call.pos
-		ev.tick(1)
-		f := ev.function(call.callee)
-		result := f.call(ev, call.args)
-		next, ok := result.(tailCall)
-		if !ok {
-			return result
-		}
-		call = next
-	}
-}
-
-func (ev *evaluator) arity(name string, n, lo, hi int) {
-	switch {
-	case n >= lo && (hi < 0 || n <= hi):
-		return
-	case hi == lo:
-		ev.fail("%s expects %d arguments, got %d", name, lo, n)
-	case hi < 0:
-		ev.fail("%s expects at least %d arguments, got %d", name, lo, n)
-	default:
-		ev.fail("%s expects %d to %d arguments, got %d", name, lo, hi, n)
-	}
-}
-
 func (ev *evaluator) special(op string, args []expression, env *environment) any {
 	switch op {
 	case "try":
@@ -173,21 +105,7 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 		return ev.lambda("lambda", args[0], args[1:], env)
 	case "let":
 		ev.arity(op, len(args), 2, -1)
-		if args[0].token != "(" {
-			ev.fail("expected bindings")
-		}
-		local := newEnvironment(env)
-		for _, b := range args[0].children {
-			if b.token != "(" || len(b.children) != 2 {
-				ev.fail("expected (name value)")
-			}
-			k := ev.bindingName(b.children[0])
-			if _, exists := local.values[k]; exists {
-				ev.pos = b.position
-				ev.fail("duplicate binding %s", k)
-			}
-			local.values[k] = ev.eval(b.children[1], env)
-		}
+		local := ev.letScope(args[0], env)
 		return ev.tailSequence(args[1:], local)
 	case "if":
 		ev.arity(op, len(args), 3, 3)
@@ -196,65 +114,61 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 		}
 		return ev.tailEval(args[2], env)
 	case "and", "or":
-		var v any = op == "and"
-		for i, exp := range args {
-			if i == len(args)-1 {
-				return ev.tailEval(exp, env)
-			}
-			v = ev.eval(exp, env)
-			if truth(v) == (op == "or") {
-				break
-			}
-		}
-		return v
+		return ev.shortCircuit(op, args, env)
 	case "->":
 		ev.arity(op, len(args), 1, -1)
-		if len(args) == 1 {
-			return ev.tailEval(args[0], env)
-		}
-		value := ev.eval(args[0], env)
-		for i := 1; i < len(args); i++ {
-			stage := args[i]
-			if env.library == nil {
-				ev.pos = stage.position
-			}
-			if stage.token != "(" || len(stage.children) == 0 {
-				ev.fail("expected pipeline call")
-			}
-			call := ev.prepareCall(stage.children, env, value)
-			if i == len(args)-1 {
-				return call
-			}
-			value = ev.runCall(call)
-		}
+		return ev.pipeline(args, env)
 	}
-	ev.fail("unknown special form %s", op)
-	return nil
+	panic("unhandled special form: " + op)
 }
 
-// Capture the lexical environment, but always use the evaluator supplied
-// by the caller. A saved closure must not retain a previous Eval's context.
-func (ev *evaluator) lambda(signature string, params expression, body []expression, env *environment) *procedure {
-	if params.token != "(" {
-		ev.fail("expected parameter list")
+// Each initializer sees the outer scope. Only the body sees the new names.
+func (ev *evaluator) letScope(bindings expression, outer *environment) *environment {
+	if bindings.token != "(" {
+		ev.fail("expected bindings")
 	}
-	names := make([]string, 0, len(params.children))
-	seen := map[string]bool{}
-	for _, p := range params.children {
-		name := ev.bindingName(p)
-		if seen[name] {
-			ev.fail("duplicate parameter %s", name)
+	local := newEnvironment(outer)
+	for _, binding := range bindings.children {
+		if binding.token != "(" || len(binding.children) != 2 {
+			ev.fail("expected (name value)")
 		}
-		seen[name] = true
-		names = append(names, name)
+		name := ev.bindingName(binding.children[0])
+		if _, exists := local.values[name]; exists {
+			ev.pos = binding.position
+			ev.fail("duplicate binding %s", name)
+		}
+		local.values[name] = ev.eval(binding.children[1], outer)
 	}
-	return &procedure{call: func(ev *evaluator, args []any) any {
-		ev.arity(signature, len(args), len(names), len(names))
-		local := newEnvironment(env)
-		for i, name := range names {
-			ev.tick(1 + len(name)/16)
-			local.values[name] = args[i]
+	return local
+}
+
+func (ev *evaluator) shortCircuit(op string, args []expression, env *environment) any {
+	if len(args) == 0 {
+		return op == "and"
+	}
+	last := len(args) - 1
+	for _, arg := range args[:last] {
+		value := ev.eval(arg, env)
+		if (op == "and" && !truth(value)) || (op == "or" && truth(value)) {
+			return value
 		}
-		return ev.tailSequence(body, local)
-	}}
+	}
+	return ev.tailEval(args[last], env)
+}
+
+// Every stage needs the preceding value. Leave the final result in tail
+// position, including the input itself when the pipeline has no stages.
+func (ev *evaluator) pipeline(args []expression, env *environment) any {
+	result := ev.tailEval(args[0], env)
+	for _, stage := range args[1:] {
+		value := ev.complete(result)
+		if env.library == nil {
+			ev.pos = stage.position
+		}
+		if stage.token != "(" || len(stage.children) == 0 {
+			ev.fail("expected pipeline call")
+		}
+		result = ev.prepareCall(stage.children, env, value)
+	}
+	return result
 }
