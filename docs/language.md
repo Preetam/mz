@@ -108,33 +108,78 @@ unequal. Ordering requires two numbers or two strings.
 
 ## Dates and times
 
-Time functions parse strings directly. Use ISO dates (`YYYY-MM-DD`),
-RFC 3339 timestamps with an explicit offset or Z, or 24-hour clocks
-(`HH:MM` or `HH:MM:SS` with optional fractional seconds).
+Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps with Z or a numeric
+offset, and 24-hour clocks (`HH:MM` or `HH:MM:SS` with optional fractional
+seconds). Durations are signed int64 nanoseconds. All values can pass
+through JSON.
+
+### Parse and format
 
 ```lisp
-(time.add-days "2024-02-28" 1)             ; "2024-02-29"
-(time.format "2024-02-29" "Mon, Jan 2")   ; "Thu, Feb 29"
-(time.seconds-between "23:30" "00:15")    ; -83700
-(define start "2025-03-09T00:00:00-05:00")
-(define end   "2025-03-10T00:00:00-04:00")
-(time.days-between start end)              ; 1
-(time.seconds-between start end)           ; 82800
+(-> "29 Feb 2024 13:45"
+    (time.parse "02 Jan 2006 15:04")
+    (time.add (time.duration "1h30m"))
+    (time.format "Monday 3:04 PM"))  ; "Thursday 3:15 PM"
+
+(time.from-unix 0)                 ; "1970-01-01T00:00:00Z"
+(time.unix "1969-12-31T23:59:59.5Z")  ; -1
 ```
 
-Differences are signed, end minus start. Calendar days compare date labels.
-Elapsed seconds are floats and require two timestamps or two clocks on the
-same day. Use timestamps to cross midnight. Date addition accepts integer
-days and keeps the year in 0000–9999.
+Layouts follow [Go's reference time](https://pkg.go.dev/time#Layout)
+and are limited to 256 bytes. Parsing returns an RFC 3339 timestamp.
+Missing zones default to UTC. Prefer numeric offsets because Go can
+interpret unknown abbreviations as zero offset. Formatting accepts
+dates at midnight UTC and clocks on January 1 of year zero UTC.
+Unix conversions use whole seconds, rounding down. Years must fit 0000–9999.
 
-`time.format` uses a Go layout of up to 256 bytes. Dates default to midnight
-UTC and clocks to January 1 of year zero UTC. Both `time.format` and
-`time.days-between` accept an optional final zone name. It converts timestamps
-before formatting or comparing dates. Without it each timestamp keeps its
-own offset. Date and clock literals keep their written values.
+### Elapsed time
 
-UTC is always available. Hosts can supply additional names through
-`Config.TimeZones` and register a clock with `rt.Register` if needed.
+```lisp
+(define start "2025-03-09T00:00:00-05:00")
+(define end   "2025-03-10T00:00:00-04:00")
+(time.days-between start end)                     ; 1
+(/ (time.sub end start) (time.duration "1h"))     ; 23
+(div (time.sub "12:30" "09:00") (time.duration "1m"))  ; 210
+(time.add start (time.sub end start))             ; "2025-03-09T23:00:00-05:00"
+```
+
+`time.sub` subtracts its second argument from its first, like `-`.
+Two clocks share the same date. Use timestamps to cross midnight.
+Durations use Go units from ns through h. Differences outside the signed
+64-bit range (about 292 years) fail. `time.add` preserves the timestamp's
+offset unless you supply a zone. Two strings can represent the same
+instant with different offsets. Test for a zero difference to compare instants.
+
+### Calendar time
+
+```lisp
+(time.add-date "2024-02-28" 0 0 1)  ; "2024-02-29"
+(time.add-date "2024-01-31" 0 1 0)  ; "2024-03-02"
+```
+
+`time.add-date` applies signed years, months and days using Go's AddDate.
+February 31 normalizes into March. Component limits are 10,000 years,
+120,000 months and 3,660,000 days. `time.days-between start end` counts
+calendar days from start to end, ignoring time of day.
+
+### Zones
+
+UTC is built in. Hosts supply named locations through `Config.TimeZones`
+and can register a clock if needed. An optional final zone on `time.parse`
+interprets local input. On `time.format`, `time.add`, `time.add-date` and
+`time.days-between` it projects timestamps into that zone. Dates and clocks
+keep their written values. Timestamps store an offset only. Supply the
+zone again for each operation that depends on daylight saving rules.
+Skipped and repeated local times follow Go's time.Date behavior.
+
+With New York registered as "NY", adding a day preserves local noon
+across the spring transition.
+
+```lisp
+(define noon (time.parse "2025-03-08 12:00" "2006-01-02 15:04" "NY"))
+(time.add-date noon 0 0 1 "NY")                ; "2025-03-09T12:00:00-04:00"
+(time.add noon (time.duration "24h") "NY")     ; "2025-03-09T13:00:00-04:00"
+```
 
 ## Collections and effects
 

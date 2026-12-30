@@ -21,9 +21,10 @@ Calls take data first. Each pipeline stage inserts the prior result first.
 Collections are immutable. Use (get row "key") or row.key. List indexes
 start at zero. Use (if test yes no) and (let ((x expr)) body).
 
-Use (time.add-days "2024-02-28" 1) for a date, (time.days-between start end)
-for calendar days and (time.seconds-between "09:00" "10:30") for elapsed
-seconds. Clock times share a day. Use timestamps for overnight intervals.
+Use (time.add-date "2024-02-28" 0 0 1) for years, months and days.
+(time.days-between start end) counts calendar days. For elapsed hours use
+(/ (time.sub "12:30" "09:00") (time.duration "1h")). Clocks share a day.
+Use RFC3339 timestamps across midnight. See (help "time").
 
 Discover capabilities with (help), (help "strings"), (help "map"),
 (session.vars), (examples) and (examples "analysis"). Bind effectful

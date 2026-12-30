@@ -282,7 +282,7 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | --- | --- |
 | Numbers | `+` `-` `*` `/` `div` `%` `abs` `min` `max` `sum` `mean` `square` |
 | Bits | `bits.and` `bits.or` `bits.xor` `bits.not` `bits.shift-left` `bits.shift-right` |
-| Time | `time.format` `time.add-days` `time.days-between` `time.seconds-between` |
+| Time | `time.parse` `time.format` `time.duration` `time.add` `time.sub` `time.add-date` `time.days-between` `time.unix` `time.from-unix` |
 | Math | `math.floor` `math.ceil` `math.round` `math.sqrt` `math.pow` `math.log` `math.exp` `math.clamp` |
 | Functions | `identity` `compose` `complement` |
 | Predicates | `empty?` `=` `!=` `<` `>` `<=` `>=` `not` |

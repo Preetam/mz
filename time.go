@@ -3,10 +3,15 @@ package mz
 import "time"
 
 var timeBuiltins = []builtin{
-	{"time.format value layout [zone]", "Format an ISO date, RFC3339 timestamp or clock using a Go layout.", 2, 3, (*evaluator).formatTime},
-	{"time.add-days date days", "Add signed calendar days to YYYY-MM-DD.", 2, 2, (*evaluator).addDays},
-	{"time.days-between start end [zone]", "Signed calendar days between dates or timestamps, optionally in a common zone. Example: (time.days-between \"2024-02-28\" \"2024-03-01\") returns 2.", 2, 3, (*evaluator).daysBetween},
-	{"time.seconds-between start end", "Elapsed seconds between timestamps or same-day clocks. Earlier ends are negative. Example: (time.seconds-between \"09:00\" \"10:30\") returns 5400.", 2, 2, (*evaluator).secondsBetween},
+	{"time.parse text layout [zone]", "Parse a Go layout into an RFC3339 timestamp. Missing zones default to UTC.", 2, 3, (*evaluator).readTime},
+	{"time.format value layout [zone]", "Format a date, timestamp or clock with a Go layout such as 2006-01-02.", 2, 3, (*evaluator).formatTime},
+	{"time.duration text", "Parse a Go duration such as 1h30m or -250ms into integer nanoseconds.", 1, 1, (*evaluator).duration},
+	{"time.add timestamp nanos [zone]", "Add elapsed nanoseconds and return an RFC3339 timestamp.", 2, 3, (*evaluator).addTime},
+	{"time.sub end start", "Return end minus start in nanoseconds for two timestamps or two same-day clocks.", 2, 2, (*evaluator).subTime},
+	{"time.add-date value years months days [zone]", "Shift a date or timestamp by calendar units using Go AddDate normalization.", 4, 5, (*evaluator).addDate},
+	{"time.days-between start end [zone]", "Count signed calendar days from start to end, ignoring time of day.", 2, 3, (*evaluator).daysBetween},
+	{"time.unix timestamp", "Whole seconds since 1970-01-01T00:00:00Z, rounded down.", 1, 1, (*evaluator).unixSeconds},
+	{"time.from-unix seconds", "Convert integer Unix seconds to an RFC3339 timestamp in UTC.", 1, 1, (*evaluator).fromUnix},
 }
 
 type timeKind int
@@ -51,45 +56,127 @@ func validTimestamp(s string) bool {
 	return offset[1:3] < "24" && offset[4:] < "60"
 }
 
-// A date has no instant to convert. Only project timestamps into a zone.
-func (ev *evaluator) inZone(t time.Time, kind timeKind, zone []any) time.Time {
+// Only host-supplied locations are accessible. A numeric RFC3339 offset
+// identifies an instant but carries no rules for future DST transitions.
+func (ev *evaluator) location(zone []any, fallback *time.Location) *time.Location {
 	if len(zone) == 0 {
-		return t
+		return fallback
 	}
 	name := ev.text(zone[0])
-	loc := ev.TimeZones[name]
 	if name == "UTC" {
-		loc = time.UTC
+		return time.UTC
 	}
+	loc := ev.TimeZones[name]
 	if loc == nil {
 		ev.fail("unknown time zone %q", name)
 	}
+	return loc
+}
+
+func (ev *evaluator) inZone(t time.Time, kind timeKind, zone []any) time.Time {
+	loc := ev.location(zone, t.Location())
 	if kind == timestamp {
 		return t.In(loc)
 	}
 	return t
 }
 
-func (ev *evaluator) formatTime(a []any) any {
-	t, kind := ev.parseTime(a[0])
-	layout := ev.text(a[1])
-	// Bound expansion before Go allocates the formatted text.
+func (ev *evaluator) instant(value any) time.Time {
+	t, k := ev.parseTime(value)
+	if k != timestamp {
+		ev.fail("expected RFC3339 timestamp")
+	}
+	return t
+}
+
+// Every timestamp we produce must round-trip through the same parser.
+func (ev *evaluator) timestampText(t time.Time) string {
+	_, offset := t.Zone()
+	if t.Year() < 0 || t.Year() > 9999 || offset%60 != 0 || offset <= -86400 || offset >= 86400 {
+		ev.fail("timestamp outside RFC3339 range")
+	}
+	return ev.str(t.Format(time.RFC3339Nano))
+}
+
+func (ev *evaluator) layout(v any) string {
+	layout := ev.text(v)
 	if len(layout) > 256 {
 		ev.fail("time layout exceeds 256 bytes")
 	}
-	return ev.str(ev.inZone(t, kind, a[2:]).Format(layout))
+	return layout
 }
 
-func (ev *evaluator) addDays(a []any) any {
-	t, kind := ev.parseTime(a[0])
-	if kind != dateOnly {
-		ev.fail("expected YYYY-MM-DD")
+func (ev *evaluator) readTime(a []any) any {
+	text, layout := ev.text(a[0]), ev.layout(a[1])
+	loc := ev.location(a[2:], time.UTC)
+	t, err := time.ParseInLocation(layout, text, loc)
+	if err != nil {
+		ev.fail("time does not match layout %q", layout)
 	}
-	n := ev.integerArg(a, 1)
-	if n < -3660000 || n > 3660000 {
-		ev.fail("date out of range")
+	return ev.timestampText(t)
+}
+
+func (ev *evaluator) formatTime(a []any) any {
+	t, k := ev.parseTime(a[0])
+	return ev.str(ev.inZone(t, k, a[2:]).Format(ev.layout(a[1])))
+}
+
+func (ev *evaluator) duration(a []any) any {
+	d, err := time.ParseDuration(ev.text(a[0]))
+	if err != nil {
+		ev.fail("invalid duration, expected e.g. 1h30m or -250ms")
 	}
-	t = t.AddDate(0, 0, int(n))
+	return int64(d)
+}
+
+func (ev *evaluator) addTime(a []any) any {
+	t := ev.instant(a[0]).Add(time.Duration(ev.integerArg(a, 1)))
+	return ev.timestampText(ev.inZone(t, timestamp, a[2:]))
+}
+
+func (ev *evaluator) subTime(a []any) any {
+	end, k := ev.parseTime(a[0])
+	start, j := ev.parseTime(a[1])
+	if k != j || k == dateOnly {
+		ev.fail("expected two timestamps or two clock times")
+	}
+	d := end.Sub(start)
+	// Go saturates durations longer than about 292 years.
+	if !start.Add(d).Equal(end) {
+		ev.fail("duration out of range")
+	}
+	return int64(d)
+}
+
+func (ev *evaluator) unixSeconds(a []any) any {
+	return ev.instant(a[0]).Unix()
+}
+
+func (ev *evaluator) fromUnix(a []any) any {
+	seconds := ev.integerArg(a, 0)
+	if seconds < -62167219200 || seconds > 253402300799 {
+		ev.fail("Unix seconds outside years 0000–9999")
+	}
+	return ev.timestampText(time.Unix(seconds, 0).UTC())
+}
+
+func (ev *evaluator) addDate(a []any) any {
+	t, k := ev.parseTime(a[0])
+	if k == clockOnly {
+		ev.fail("expected date or timestamp")
+	}
+	// Bound components before converting to int, including on 32-bit hosts.
+	component := func(i int, limit int64) int {
+		n := ev.integerArg(a, i)
+		if n < -limit || n > limit {
+			ev.fail("calendar offset out of range")
+		}
+		return int(n)
+	}
+	t = ev.inZone(t, k, a[4:]).AddDate(component(1, 10000), component(2, 120000), component(3, 3660000))
+	if k == timestamp {
+		return ev.timestampText(t)
+	}
 	if t.Year() < 0 || t.Year() > 9999 {
 		ev.fail("date out of range")
 	}
@@ -108,14 +195,4 @@ func (ev *evaluator) daysBetween(a []any) any {
 	}
 	start := day(a[0])
 	return day(a[1]) - start
-}
-
-func (ev *evaluator) secondsBetween(a []any) any {
-	start, k := ev.parseTime(a[0])
-	end, j := ev.parseTime(a[1])
-	if k != j || k == dateOnly {
-		ev.fail("expected two timestamps or two clock times")
-	}
-	// Sub saturates for intervals over about 292 years.
-	return float64(end.Unix()-start.Unix()) + float64(end.Nanosecond()-start.Nanosecond())/1e9
 }
