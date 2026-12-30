@@ -200,7 +200,7 @@ func TestCleanupOrderAndErrors(t *testing.T) {
 	s := rt.NewSession()
 	eval(t, s, "(test.open 1) (test.open 2) (test.open 3)")
 	err := s.Close()
-	if !errors.Is(err, failed) || !strings.Contains(err.Error(), "panic in Close") || !slices.Equal(order, []int64{3, 2, 1}) {
+	if !errors.Is(err, failed) || strings.Contains(err.Error(), "panic in Close") || !strings.Contains(err.Error(), "panicked") || !slices.Equal(order, []int64{3, 2, 1}) {
 		t.Fatal(order, err)
 	}
 	order = nil

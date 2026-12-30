@@ -125,11 +125,7 @@ func (rs *Resources) closeAt(i int) (err error) {
 	if !ok {
 		return nil
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			err = fmt.Errorf("closing %s panicked: %v", entry.handle, v)
-		}
-	}()
+	defer recoverHostPanic("resource close", &err)
 	if err := closer.Close(); err != nil {
 		return fmt.Errorf("closing %s: %w", entry.handle, err)
 	}

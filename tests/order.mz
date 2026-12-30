@@ -1,0 +1,8 @@
+; Any extra invocation or change in order fails the next assertion.
+(define x 0)
+(assert (= [(define x (+ x 1)) (define x (+ x 1))] [1 2]))
+(assert (= ((do (define x 3) -) (define x (+ x 1)) (define x (* x 2))) -4))
+(assert (= x 8))
+(assert (= {(do (define x 9) "a") x "b" (define x 10)} {"a" 9 "b" 10}))
+(assert (= (reduce [3 2 1] - 10) 4))
+(assert (= (map [3 1 2] (lambda (n) (* 2 n))) [6 2 4]))

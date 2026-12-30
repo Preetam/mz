@@ -1,5 +1,7 @@
 package mz
 
+import "slices"
+
 var debugBuiltins = []builtin{
 	{"print args...", "Append a line to the evaluation output. Return nil.", 0, -1, (*evaluator).print},
 	{"assert condition [message]", "Fail if condition is false or nil.", 1, 2, (*evaluator).assert},
@@ -21,6 +23,12 @@ func (ev *evaluator) assert(args []any) any {
 
 func (ev *evaluator) failWithMessage(args []any) any {
 	if e, ok := args[0].(*errorValue); ok {
+		if e.origin != nil {
+			// A saved error can be raised repeatedly. Never append to its original trace.
+			loc := *e.origin
+			loc.Trace = slices.Clone(loc.Trace)
+			panic(evalFailure{&loc})
+		}
 		ev.raise(e.err)
 	}
 	ev.fail("%s", ev.text(args[0]))

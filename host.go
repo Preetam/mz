@@ -43,11 +43,7 @@ func (ev *evaluator) rollbackResources(before int64) {
 
 // Recover only around host code. An interpreter bug should fail its tests.
 func (h ResourceHandler) call(ctx context.Context, resources *Resources, name string, args []any) (value any, err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = fmt.Errorf("handler %s panicked: %v", name, v)
-		}
-	}()
+	defer recoverHostPanic("handler "+name, &err)
 	return h(ctx, resources, args)
 }
 
@@ -149,4 +145,12 @@ func (ev *evaluator) convert(v any, dir direction, depth int) any {
 	}
 	ev.fail("unsupported Go value %T", v)
 	return nil
+}
+
+// Host panics may contain secrets. Keep recovery at callback boundaries,
+// outside the evaluator, and never format the recovered payload.
+func recoverHostPanic(operation string, err *error) {
+	if recover() != nil {
+		*err = fmt.Errorf("%s panicked", operation)
+	}
 }

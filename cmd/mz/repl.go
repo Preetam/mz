@@ -91,12 +91,7 @@ func (sh *shell) repl(ctx context.Context, in io.Reader) error {
 			if _, err := fmt.Fprintln(sh.diag, pending); err != nil {
 				return err
 			}
-			if loc != nil && loc.File == "" {
-				lines := strings.Split(src.String(), "\n")
-				if loc.Line > 0 && loc.Line <= len(lines) && loc.Column > 0 {
-					fmt.Fprintf(sh.diag, "%s\n%s^\n", lines[loc.Line-1], strings.Repeat(" ", loc.Column-1))
-				}
-			}
+
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()

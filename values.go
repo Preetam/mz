@@ -13,7 +13,7 @@ import (
 func (ev *evaluator) function(value any) *procedure {
 	f, ok := value.(*procedure)
 	if !ok {
-		ev.fail("expected function, got %T", value)
+		ev.fail("expected function, got %s", typeName(value))
 	}
 	return f
 }
@@ -21,7 +21,7 @@ func (ev *evaluator) function(value any) *procedure {
 func (ev *evaluator) text(v any) string {
 	s, ok := v.(string)
 	if !ok {
-		ev.fail("expected string, got %T", v)
+		ev.fail("expected string, got %s", typeName(v))
 	}
 	return ev.str(s)
 }
@@ -29,7 +29,7 @@ func (ev *evaluator) text(v any) string {
 func (ev *evaluator) list(v any) []any {
 	x, ok := v.([]any)
 	if !ok {
-		ev.fail("expected list, got %T", v)
+		ev.fail("expected list, got %s", typeName(v))
 	}
 	return x
 }
@@ -37,7 +37,7 @@ func (ev *evaluator) list(v any) []any {
 func (ev *evaluator) object(v any) map[string]any {
 	x, ok := v.(map[string]any)
 	if !ok {
-		ev.fail("expected map, got %T", v)
+		ev.fail("expected map, got %s", typeName(v))
 	}
 	return x
 }
@@ -45,7 +45,7 @@ func (ev *evaluator) object(v any) map[string]any {
 func (ev *evaluator) integer(v any) int64 {
 	x, ok := v.(int64)
 	if !ok {
-		ev.fail("expected integer, got %T", v)
+		ev.fail("expected integer, got %s", typeName(v))
 	}
 	return x
 }
@@ -152,7 +152,7 @@ func parseNumber(s string) (any, error) {
 	if err == nil {
 		return n, nil
 	}
-	if errors.Is(err, strconv.ErrRange) {
+	if errors.Is(err, strconv.ErrRange) && !strings.ContainsAny(s, ".eE") {
 		return nil, errors.New("integer out of range")
 	}
 	f, err := strconv.ParseFloat(s, 64)
@@ -193,7 +193,7 @@ func (ev *evaluator) real(v any) float64 {
 	case int64:
 		return float64(x)
 	}
-	ev.fail("expected number, got %T", v)
+	ev.fail("expected number, got %s", typeName(v))
 	return 0
 }
 
@@ -279,11 +279,6 @@ func (ev *evaluator) calc(op string, a, b any) any {
 			return x - y
 		case "*":
 			return x * y
-		case "%":
-			if y == 0 {
-				ev.fail("division by zero")
-			}
-			return x % y
 		}
 	}
 	u, v := ev.real(a), ev.real(b)
@@ -298,6 +293,5 @@ func (ev *evaluator) calc(op string, a, b any) any {
 		}
 		return ev.finite(u / v)
 	}
-	ev.fail("expected integers for %%")
-	return nil
+	panic("unknown arithmetic operator")
 }

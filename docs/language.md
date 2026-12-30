@@ -1,0 +1,153 @@
+# Mazaa v0.1 language specification
+
+The [conformance programs](../tests/) exercise the rules below. Run them
+with `go test -run TestConformance .`. The [catalog](../README.md#function-discovery)
+lists standard functions. Hosts can supply additional capabilities.
+
+## Source and values
+
+```text
+program    = expression*
+expression = atom | string | "(" expression* ")"
+           | "[" expression* "]" | "{" (expression expression)* "}"
+```
+
+Source is UTF-8. Spaces, tabs, CR, LF and commas separate tokens. A semicolon
+outside a string starts a comment to LF or EOF. Delimiters and quotes also
+separate tokens. Double-quoted strings use Go interpreted string escapes and
+must decode to valid UTF-8. A literal newline inside a string is invalid.
+The reader parses the complete submission before executing its first form.
+An unmatched opening delimiter or unfinished string at EOF permits more
+input at the REPL. A mismatched closer is an immediate error.
+
+Atoms are scanned to the next separator, delimiter, quote or comment.
+`nil`, `true` and `false` are literals. Signed decimal integer tokens must fit
+int64. Other numbers use Go's finite float64 syntax, including decimal
+exponents. Other tokens denote symbols. Binding names match
+`[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*`, excluding literals,
+numeric tokens and special forms. Names are case sensitive.
+
+`type` returns one of `nil`, `boolean`, `integer`, `float`, `string`, `list`,
+`map`, `function`, `error` or `resource`. Only nil and false are falsey.
+An empty string, empty collection and zero are all truthy.
+
+## Evaluation and binding
+
+Evaluate top-level forms in order. The program returns the final result or
+nil for an empty input. A list evaluates its elements from left to right.
+A map evaluates each key before its value, in source order. Keys must be
+strings. Duplicate keys retain the last value. Earlier effects still occur.
+
+A nonempty parenthesized expression evaluates the callee first, then each
+argument once, left to right, then applies the resulting function. Empty
+calls fail. A special form in callee position controls evaluation directly.
+Special forms cannot be passed as values.
+
+* `(define name value)` evaluates value, then binds or replaces name in the
+  current scope and returns the value. A failed initializer leaves earlier
+  effects in place. A definition in a child scope shadows an outer binding.
+* `(lambda (p ...) body ...)` requires distinct parameters and at least one
+  body expression. A call creates a child of the captured lexical scope,
+  binds exactly one argument to each parameter and returns the last body
+  result. A closure captures a live scope, including later definitions
+  and replacements. This enables self-recursion and mutual recursion.
+* `(let ((name expr) ...) body ...)` evaluates initializers in order in the
+  outer scope. The new bindings are visible together in a fresh child scope.
+  Duplicate names fail. The nonempty body returns its last result.
+* `(do expr ...)` evaluates a sequence in the current scope. Empty `do` returns nil.
+* `(if test yes no)` evaluates the test and only the selected branch.
+  `and` stops on a falsey value and `or` on a truthy one. Otherwise they return
+  their last operand. Empty `and` returns true and empty `or` returns false.
+* `(-> input (f args ...) (g))` evaluates input once, then calls f with
+  that value first, then calls g with the result. Stages must be ordinary
+  calls. A pipeline with only an input returns it.
+* A symbol resolves in the nearest lexical scope, then the runtime's
+  snapshot of standard and host bindings. `a.b.c` selects b from a, then c
+  from that result. Each selection uses the rules of `get`. Namespace maps
+  follow the same rules as user maps. Use `get` for literal keys with dots.
+
+```lisp
+(define x 10)
+(define read-x (lambda () x))
+(define x 20)
+(let ((x 30)) [(read-x) x])  ; [20,30]
+```
+
+Tail calls reuse a call frame. Tail positions include the final expression
+of a lambda, let, do or catch body, a selected if branch, the last operand
+of `and` or `or`, and the final pipeline stage. Protected expressions and
+resource bodies finish before their surrounding handler or cleanup exits.
+All calls consume steps, including tail calls.
+
+## Numbers and equality
+
+Arithmetic folds left to right. `(+)` is 0, `(*)` is 1 and unary `-` negates.
+Integer addition, subtraction and multiplication wrap modulo 2^64 into
+signed int64. The first floating operand promotes the running calculation
+to float64. `/` always uses float64. Non-finite results and division by zero
+fail. `abs` fails for the minimum int64.
+
+`div` and `%` require integers. The quotient truncates toward zero. A nonzero
+remainder has the dividend's sign. Minimum int64 divided by -1 wraps to
+minimum int64 with remainder zero. For example, `(div -7 2)` returns -3
+and `(% -7 2)` returns -1.
+
+`bits.and`, `bits.or`, `bits.xor` and `bits.not` operate on the 64-bit
+two's-complement representation. `bits.shl` discards high bits and
+`bits.shr` extends the sign. Counts must be nonnegative integers. Counts
+of 64 or more yield zero except when shifting a negative number right,
+which yields -1.
+
+Numeric equality and ordering compare the represented numbers exactly,
+including mixed integer and floating values beyond 2^53. Strings compare
+by UTF-8 byte order without normalization. Lists compare element by element
+in order. Maps compare by keys and recursively equal values, independently
+of insertion order. Functions and handles compare by identity. Use
+`errors.is` for error matching across wrappers. Other distinct types compare
+unequal. Ordering requires two numbers or two strings.
+
+## Collections and effects
+
+Collections are immutable. Indexes are zero-based. Missing fields and
+out-of-range reads return nil. Invalid key types fail. List updates require
+an existing index. Map updates may add keys. Strings count Unicode code
+points. `range` and `strings.slice` exclude their end.
+
+List callbacks execute sequentially from left to right. `reduce` calls
+`(f accumulator item)`. `find`, `any` and `all` short-circuit. `sort-by`
+computes keys in input order and preserves ties in either direction.
+`keys`, `values`, `entries` and `map-values` traverse sorted keys.
+A host function can have effects. Repeating a call repeats its effects.
+
+## Failure and ownership
+
+`error` raises a message or error value. `errors.new` constructs an opaque
+identity. Equal messages can have distinct identities. `errors.wrap`
+adds a message and keeps a cause. `errors.is` follows Go error chains.
+`errors.unwrap` returns a single immediate cause or nil.
+
+`(try expr (catch name body ...))` returns the ordinary result, including
+nil or false, or evaluates the handler in a child scope with name bound
+to the caught error. Handler failures propagate outward. Rethrowing the
+same caught value retains its original location. Cancellation, deadlines
+and interpreter limits bypass catch. Completed effects survive later errors.
+
+`(with-resource (name acquisition) body ...)` acquires a live session handle,
+binds it in a child scope and closes it when the body exits, even on failure
+or cancellation. Explicitly closing it inside the body prevents a second
+close. If both body and cleanup fail, the error chain includes both.
+Remaining session resources close in reverse acquisition order.
+
+## Loading programs
+
+`(run path)` evaluates the file in the caller's scope on each invocation.
+`(import path)` evaluates the file in a fresh scope with standard and host
+bindings. The module's final value is cached by normalized path per session,
+including nil and false. Active cycles fail. An unsuccessful load is not
+cached. An importer's locals are inaccessible to a module.
+
+Files require a host workspace. Paths beginning with / use its virtual root.
+Relative paths resolve beside the source containing the operation, even in
+closures called later. Paths cannot escape the root. Nested programs share
+the evaluation's context, work limits and output. Each file is parsed as a
+whole. A syntax failure in a loaded file is a load failure for its caller.

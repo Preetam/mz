@@ -19,7 +19,7 @@ type builtin struct {
 }
 
 var builtins = slices.Concat(
-	errorBuiltins, coreBuiltins, collectionBuiltins, listBuiltins, mapBuiltins,
+	bitBuiltins, errorBuiltins, coreBuiltins, collectionBuiltins, listBuiltins, mapBuiltins,
 	textBuiltins, numberBuiltins, jsonBuiltins, debugBuiltins, sessionBuiltins,
 )
 

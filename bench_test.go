@@ -45,3 +45,14 @@ func BenchmarkStandardLibrary(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkParse(b *testing.B) {
+	rt := New(Config{})
+	src := Examples()["analysis"]
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := rt.newEvaluator(b.Context()).parse(src); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

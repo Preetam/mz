@@ -23,6 +23,7 @@ func (ev *evaluator) sequence(expressions []expression, env *environment) any {
 type tailCall struct {
 	pos    position
 	callee any
+	parts  []expression
 	args   []any
 }
 
@@ -100,12 +101,15 @@ func (ev *evaluator) prepareCall(parts []expression, env *environment, prefix ..
 	for _, arg := range parts[1:] {
 		args = append(args, ev.eval(arg, env))
 	}
-	return tailCall{pos: ev.pos, callee: callee, args: args}
+	if env.library != nil {
+		parts = nil
+	}
+	return tailCall{pos: ev.pos, callee: callee, args: args, parts: parts}
 }
 
 // Higher-order built-ins need a completed result for each callback.
 func (ev *evaluator) invoke(v any, args ...any) any {
-	return ev.runCall(tailCall{ev.pos, v, args})
+	return ev.runCall(tailCall{pos: ev.pos, callee: v, args: args})
 }
 
 // A chain of tail calls occupies one depth slot. Charge every iteration,
@@ -113,7 +117,7 @@ func (ev *evaluator) invoke(v any, args ...any) any {
 func (ev *evaluator) runCall(call tailCall) any {
 	old := ev.pos
 	ev.depth++
-	defer func() { ev.depth--; ev.pos = old }()
+	defer ev.finishCall(old, call, &call)
 	for {
 		ev.pos = call.pos
 		ev.tick(1)
@@ -173,6 +177,10 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 				ev.fail("expected (name value)")
 			}
 			k := ev.bindingName(b.children[0])
+			if _, exists := local.values[k]; exists {
+				ev.pos = b.position
+				ev.fail("duplicate binding %s", k)
+			}
 			local.values[k] = ev.eval(b.children[1], env)
 		}
 		return ev.tailSequence(args[1:], local)

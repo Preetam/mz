@@ -96,3 +96,19 @@ func TestWorkspaceLimits(t *testing.T) {
 		t.Fatal("missing")
 	}
 }
+
+type panickingWorkspace struct{ workspace.Memory }
+
+func (*panickingWorkspace) Read(context.Context, string, int) (string, error) {
+	panic("sensitive detail")
+}
+
+func TestWorkspacePanic(t *testing.T) {
+	s := mz.New(mz.Config{Workspace: &panickingWorkspace{}}).NewSession()
+	defer s.Close()
+	for _, src := range []string{`(try (fs.read "x") (catch e (str e)))`, `(try (import "x") (catch e (str e)))`} {
+		if got := eval(t, s, src); got != "workspace read panicked" {
+			t.Fatal(got)
+		}
+	}
+}

@@ -81,7 +81,7 @@ func TestHandlerPanic(t *testing.T) {
 	defer s.Close()
 	r, err := s.Eval(context.Background(), "(print 1)\n(broken)")
 	var loc *Error
-	if !errors.As(err, &loc) || loc.Line != 2 || !strings.Contains(err.Error(), "boom") || r.Output != "1\n" {
+	if !errors.As(err, &loc) || loc.Line != 2 || strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "panicked") || r.Output != "1\n" {
 		t.Fatalf("output %q, error %v", r.Output, err)
 	}
 	check(t, s, "(+ 1 2)", "3")

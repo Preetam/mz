@@ -13,7 +13,10 @@ func (e limitError) Error() string { return string(e) }
 
 // A pointer keeps the language value comparable even for a Go error with a
 // slice inside. Only the host chooses which Go errors to expose.
-type errorValue struct{ err error }
+type errorValue struct {
+	err    error
+	origin *Error
+}
 
 func (e *errorValue) Error() string { return e.err.Error() }
 func (e *errorValue) Unwrap() error { return e.err }
@@ -28,19 +31,19 @@ func (r *Runtime) RegisterError(name string, err error) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.bind(name, &errorValue{err})
+	return r.bind(name, &errorValue{err: err})
 }
 
 func (ev *evaluator) asError(x any) error {
 	e, ok := x.(*errorValue)
 	if !ok {
-		ev.fail("expected error, got %T", x)
+		ev.fail("expected error, got %s", typeName(x))
 	}
 	return e.err
 }
 
 var errorBuiltins = []builtin{
-	{"errors.new message", "Create a distinct error value.", 1, 1, func(ev *evaluator, a []any) any { return &errorValue{errors.New(ev.text(a[0]))} }},
+	{"errors.new message", "Create a distinct error value.", 1, 1, func(ev *evaluator, a []any) any { return &errorValue{err: errors.New(ev.text(a[0]))} }},
 	{"errors.is err target", "Match a sentinel through wrapped errors.", 2, 2, func(ev *evaluator, a []any) any { return errors.Is(ev.asError(a[0]), ev.asError(a[1])) }},
 	{"errors.wrap err message", "Add context while preserving the cause.", 2, 2, func(ev *evaluator, a []any) any {
 		cause, msg := ev.asError(a[0]), ev.text(a[1])
@@ -48,11 +51,11 @@ var errorBuiltins = []builtin{
 			ev.raise(limitError("string limit exceeded"))
 		}
 		ev.str(cause.Error())
-		return &errorValue{fmt.Errorf("%s: %w", msg, cause)}
+		return &errorValue{err: fmt.Errorf("%s: %w", msg, cause)}
 	}},
 	{"errors.unwrap err", "Get the immediate cause or nil.", 1, 1, func(ev *evaluator, a []any) any {
 		if cause := errors.Unwrap(ev.asError(a[0])); cause != nil {
-			return &errorValue{cause}
+			return &errorValue{err: cause}
 		}
 		return nil
 	}},
@@ -70,13 +73,13 @@ func (ev *evaluator) try(args []expression, env *environment) any {
 		return v
 	}
 	local := newEnvironment(env)
-	local.values[name] = &errorValue{err}
+	local.values[name] = &errorValue{err: err.Cause, origin: err}
 	return ev.tailSequence(c[2:], local)
 }
 
 // Complete the protected expression, including tail calls, before leaving
 // the handler. Errors raised by the catch body belong to the next outer try.
-func (ev *evaluator) protect(body expression, env *environment) (v any, err error) {
+func (ev *evaluator) protect(body expression, env *environment) (v any, err *Error) {
 	defer func() {
 		if p := recover(); p != nil {
 			f, ok := p.(evalFailure)
@@ -84,7 +87,7 @@ func (ev *evaluator) protect(body expression, env *environment) (v any, err erro
 			if !ok || ev.ctx.Err() != nil || errors.As(f.err, &limit) || errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) {
 				panic(p)
 			}
-			err = f.err.Cause
+			err = f.err
 		}
 	}()
 	return ev.eval(body, env), nil

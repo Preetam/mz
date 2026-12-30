@@ -153,6 +153,16 @@ func (sh *shell) eval(parent context.Context, name, src string) error {
 		return e
 	}
 	if err != nil {
+		var loc *mz.Error
+		if errors.As(err, &loc) && !loc.Incomplete && loc.File == name && loc.Line > 0 && loc.Column > 0 {
+			n := loc.Line
+			for line := range strings.SplitSeq(src, "\n") {
+				if n == 1 && loc.Column <= len(line)+1 {
+					return fmt.Errorf("%w\n%s\n%s^", err, line, strings.Repeat(" ", loc.Column-1))
+				}
+				n--
+			}
+		}
 		return err
 	}
 	display, err := sh.rt.Format(ctx, r.Value)

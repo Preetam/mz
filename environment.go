@@ -62,7 +62,7 @@ func (ev *evaluator) lookup(name string, env *environment) any {
 		}
 	}
 	if !found {
-		ev.fail("undefined symbol %s", name)
+		ev.undefined(name)
 	}
 	for dotted {
 		var field string

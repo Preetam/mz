@@ -3,11 +3,12 @@ package mz
 import "math"
 
 var numberBuiltins = []builtin{
-	{"+ numbers...", "Add numbers.", 0, -1, (*evaluator).add},
+	{"+ numbers...", "Add numbers.", 0, -1, func(ev *evaluator, a []any) any { return ev.add(a, true) }},
 	{"* numbers...", "Multiply numbers.", 0, -1, arithmetic("*")},
 	{"- x rest...", "Negate x or subtract the remaining numbers.", 1, -1, arithmetic("-")},
 	{"/ x y rest...", "Divide from left to right, returning a float.", 2, -1, arithmetic("/")},
-	{"% x y", "Integer remainder.", 2, 2, arithmetic("%")},
+	{"div x y", "Integer quotient truncated toward zero.", 2, 2, division(false)},
+	{"% x y", "Remainder with the dividend's sign.", 2, 2, division(true)},
 
 	{"abs x", "Absolute value.", 1, 1, (*evaluator).abs},
 	{"min xs", "Smallest number or string in a list.", 1, 1, extreme("min")},
@@ -22,6 +23,28 @@ var numberBuiltins = []builtin{
 	{"math.log x", "Natural logarithm.", 1, 1, (*evaluator).log},
 	{"math.exp x", "Raise e to the power x.", 1, 1, (*evaluator).exp},
 	{"math.clamp x lo hi", "Limit x to the inclusive bounds lo and hi.", 3, 3, (*evaluator).clamp},
+}
+
+// Integer operations never coerce a float, even when it is integral.
+func (ev *evaluator) integerArg(a []any, i int) int64 {
+	n, ok := a[i].(int64)
+	if !ok {
+		ev.badArgument(i+1, "integer", a[i])
+	}
+	return n
+}
+
+func division(remainder bool) func(*evaluator, []any) any {
+	return func(ev *evaluator, a []any) any {
+		x, y := ev.integerArg(a, 0), ev.integerArg(a, 1)
+		if y == 0 {
+			ev.fail("division by zero")
+		}
+		if remainder {
+			return x % y
+		}
+		return x / y
+	}
 }
 
 // Converting an int64 to float64 just to round it would lose precision
@@ -63,7 +86,7 @@ func (ev *evaluator) exp(a []any) any {
 func (ev *evaluator) clamp(a []any) any {
 	for _, x := range a {
 		if !numeric(x) {
-			ev.fail("expected number, got %T", x)
+			ev.fail("expected number, got %s", typeName(x))
 		}
 	}
 	if ev.compare(a[1], a[2]) > 0 {
@@ -111,12 +134,12 @@ func extreme(op string) func(*evaluator, []any) any {
 func (ev *evaluator) sum(args []any) any {
 	xs := ev.list(args[0])
 	ev.size(len(xs))
-	return ev.add(xs)
+	return ev.add(xs, false)
 }
 
 // Keep the running total unboxed. Promote only at the first float so
 // integer additions before it retain their precision and wraparound.
-func (ev *evaluator) add(xs []any) any {
+func (ev *evaluator) add(xs []any, arguments bool) any {
 	var total int64
 	for i, x := range xs {
 		if n, ok := x.(int64); ok {
@@ -125,7 +148,10 @@ func (ev *evaluator) add(xs []any) any {
 			continue
 		}
 		result := float64(total)
-		for _, y := range xs[i:] {
+		for j, y := range xs[i:] {
+			if arguments && !numeric(y) {
+				ev.badArgument(i+j+1, "number", y)
+			}
 			ev.tick(1)
 			result = ev.finite(result + ev.real(y))
 		}
@@ -139,15 +165,23 @@ func arithmetic(op string) func(*evaluator, []any) any {
 }
 
 func (ev *evaluator) arithmetic(op string, a []any) any {
+	offset := 1
 	var v any = int64(0)
 	if op == "*" {
 		v = int64(1)
 	} else if len(a) > 1 {
 		v = a[0]
+		if !numeric(v) {
+			ev.badArgument(1, "number", v)
+		}
+		offset++
 		a = a[1:]
 	}
-	for _, z := range a {
+	for i, z := range a {
 		ev.tick(1)
+		if !numeric(z) {
+			ev.badArgument(i+offset, "number", z)
+		}
 		v = ev.calc(op, v, z)
 	}
 	return v

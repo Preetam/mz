@@ -91,3 +91,60 @@ func TestNamespaceSnapshot(t *testing.T) {
 	}
 	wantError(t, s, "(str.upper 1)", "get requires")
 }
+
+func TestRethrowLocation(t *testing.T) {
+	s := mz.New(mz.Config{}).NewSession()
+	defer s.Close()
+	_, err := s.EvalSource(t.Context(), "read.mz", `(define saved (try (+ 1 "oops") (catch e e)))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_, err = s.Eval(t.Context(), "(error saved)")
+		var loc *mz.Error
+		if !errors.As(err, &loc) || loc.File != "read.mz" || loc.Line != 1 || loc.Argument != 2 || len(loc.Trace) != 2 {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCleanupAndBodyFailures(t *testing.T) {
+	rt := mz.New(mz.Config{})
+	body, cleanup := errors.New("body"), errors.New("cleanup")
+	if err := rt.RegisterError("body", body); err != nil {
+		t.Fatal(err)
+	}
+	closed := 0
+	register(t, rt, "acquire", func(_ context.Context, r *mz.Resources, _ []any) (any, error) {
+		return r.Open("tab", func() (any, error) { return closeFunc(func() error { closed++; return cleanup }), nil })
+	})
+	_, err := rt.Eval(t.Context(), "(with-resource (h (acquire)) (error body))")
+	if !errors.Is(err, body) || !errors.Is(err, cleanup) || closed != 1 {
+		t.Fatal(err, closed)
+	}
+}
+
+func TestDiagnostics(t *testing.T) {
+	rt := mz.New(mz.Config{})
+	s := rt.NewSession()
+	defer s.Close()
+	wantError(t, s, `(fliter [] identity)`, "did you mean filter?")
+	wantError(t, s, `(let ((x 0) (x 1)) x)`, "duplicate binding")
+	for _, tc := range []struct {
+		source string
+		column int
+	}{
+		{`(+ 1 "bad")`, 6}, {`(-> 1 (+ "bad"))`, 10},
+	} {
+		_, err := s.EvalSource(t.Context(), "test.mz", tc.source)
+		var loc *mz.Error
+		if !errors.As(err, &loc) || loc.Column != tc.column || loc.Argument != 2 || len(loc.Trace) == 0 || loc.Trace[0].Function != "+" {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.Eval(t.Context(), `(define f (lambda (n) (if (= n 0) (error "bad") (+ 1 (f (- n 1)))))) (f 20)`)
+	var loc *mz.Error
+	if !errors.As(err, &loc) || len(loc.Trace) != 8 {
+		t.Fatal(err)
+	}
+}

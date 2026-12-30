@@ -8,24 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-// Error reports a one-based line and Unicode code-point column. Incomplete
-// tells the REPL that a closing delimiter or quote is still expected.
-type Error struct {
-	File         string
-	Line, Column int
-	Cause        error
-	Incomplete   bool
-}
-
-func (e *Error) Error() string {
-	prefix := ""
-	if e.File != "" {
-		prefix = e.File + ":"
-	}
-	return fmt.Sprintf("%s%d:%d: %v", prefix, e.Line, e.Column, e.Cause)
-}
-func (e *Error) Unwrap() error { return e.Cause }
-
 type position struct {
 	line, col int
 	file      string

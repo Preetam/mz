@@ -26,6 +26,7 @@ type Workspace interface {
 var ErrWorkspaceLimit error = limitError("workspace limit exceeded")
 
 func (r *Runtime) installWorkspace() {
+	r.config.Workspace = guardedWorkspace{r.config.Workspace}
 	r.funcs = maps.Clone(r.funcs)
 	for _, b := range []builtin{
 		{"fs.read path", "Read UTF-8 text.", 1, 1, func(ev *evaluator, a []any) any { return ev.readFile(ev.filename(a[0]), ev.MaxString) }},
@@ -138,4 +139,25 @@ func (ev *evaluator) load(op string, args []expression, env *environment) any {
 		ev.modules[name] = v
 	}
 	return v
+}
+
+// Guard only application calls. Parsing and evaluating loaded source still
+// follow exactly the same failure path as a top-level submission.
+type guardedWorkspace struct{ Workspace }
+
+func (w guardedWorkspace) Read(ctx context.Context, name string, n int) (text string, err error) {
+	defer recoverHostPanic("workspace read", &err)
+	return w.Workspace.Read(ctx, name, n)
+}
+func (w guardedWorkspace) List(ctx context.Context, name string, n int) (names []string, err error) {
+	defer recoverHostPanic("workspace list", &err)
+	return w.Workspace.List(ctx, name, n)
+}
+func (w guardedWorkspace) Write(ctx context.Context, name, text string) (err error) {
+	defer recoverHostPanic("workspace write", &err)
+	return w.Workspace.Write(ctx, name, text)
+}
+func (w guardedWorkspace) Remove(ctx context.Context, name string) (err error) {
+	defer recoverHostPanic("workspace remove", &err)
+	return w.Workspace.Remove(ctx, name)
 }
