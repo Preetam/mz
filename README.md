@@ -259,17 +259,18 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 
 | Group | Functions |
 | --- | --- |
-| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` `floor` `ceil` `round` `sqrt` `pow` `log` `exp` `clamp` |
-| Predicates | `=` `!=` `<` `>` `<=` `>=` `not` |
+| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` `square` `floor` `ceil` `round` `sqrt` `pow` `log` `exp` `clamp` |
+| Functions | `identity` `compose` `complement` |
+| Predicates | `empty?` `=` `!=` `<` `>` `<=` `>=` `not` |
 | Conversion | `type` `str` `number` `json.parse` `json.stringify` |
 | Access | `count` `get` `set` `get-in` `set-in` `contains` |
-| Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` |
+| Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` `frequencies` |
 | Lists | `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
 | Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `any` `all` |
 | Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` `repeat` `fields` `lines` |
 | String matching | `starts-with` `ends-with` `trim-prefix` `trim-suffix` `index-of` |
 | Resources | `session.resources` `resource.close` |
-| Diagnostics | `session.vars` `help` `print` `assert` `error` |
+| Diagnostics | `session.vars` `help` `source` `print` `assert` `error` |
 
 Collections are immutable. List indexes start at zero. Missing reads yield nil.
 List updates require an existing index. Map traversal through keys and values
@@ -285,6 +286,35 @@ and slice use Unicode code points.
 (define times (lambda (n) (lambda (x) (* x n))))
 (-> (range 1 5) (map (times 2)) (reduce + 0)) ; 20
 ```
+
+### Standard library
+
+Go primitives live in `std_*.go`, grouped by subject. Use Go for operations
+that need direct access to values, enforce limits or run a tight loop, like
+`sum` and `pluck`. Write short compositions in [std/](std/) as ordinary
+`define` forms with a one-line description immediately above each lambda.
+The parameters and comment supply the signature and description for `help`.
+Application capabilities belong in host registrations.
+
+Go embeds these files in the binary. Mazaa parses them once at startup.
+Each call uses the caller's budget. Library names resolve in a private
+scope shared by all runtimes, so redefining `sum` in a session leaves
+`mean` unchanged. Programs can pass host functions as callbacks.
+
+`source` returns the library lambda as executable text with normalized
+spacing. It returns nil for Go functions and reports an error for unknown
+names. Like `help`, it looks in the catalog, ignoring session bindings.
+
+```lisp
+(source "first") ; "(lambda (xs) (get xs 0))"
+((compose square count) [1 2 3]) ; 9
+(-> ["tea" "" "tea" "coffee"]
+    (filter (complement empty?))
+    (frequencies)) ; {"coffee":1,"tea":2}
+```
+
+`frequencies` counts strings. `empty?` accepts lists, maps and strings.
+`identity` returns its argument unchanged.
 
 ### Working with records
 
@@ -358,5 +388,6 @@ session lifetimes and only register capabilities they intend to expose.
 go test ./...
 go vet ./...
 go test -race ./...
+go test -run '^$' -bench BenchmarkStandardLibrary -benchmem
 go test -fuzz=FuzzParse -fuzztime=10s
 ```

@@ -270,8 +270,6 @@ func (ev *evaluator) calc(op string, a, b any) any {
 	y, j := b.(int64)
 	if i && j {
 		switch op {
-		case "+":
-			return x + y
 		case "-":
 			return x - y
 		case "*":
@@ -285,8 +283,6 @@ func (ev *evaluator) calc(op string, a, b any) any {
 	}
 	u, v := ev.real(a), ev.real(b)
 	switch op {
-	case "+":
-		return ev.finite(u + v)
 	case "-":
 		return ev.finite(u - v)
 	case "*":
@@ -299,48 +295,4 @@ func (ev *evaluator) calc(op string, a, b any) any {
 	}
 	ev.fail("expected integers for %%")
 	return nil
-}
-
-// Read JSON incrementally to apply the same bounds as language literals.
-func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
-	ev.checkDepth(depth)
-	token := func() json.Token {
-		v, err := dec.Token()
-		if err != nil {
-			ev.fail("JSON at byte %d: %v", dec.InputOffset(), err)
-		}
-		return v
-	}
-	first := token()
-	switch first {
-	case json.Delim('['):
-		xs := []any{}
-		for dec.More() {
-			if len(xs) >= ev.MaxCollection {
-				ev.fail("collection limit exceeded")
-			}
-			xs = append(xs, ev.decode(dec, depth+1))
-		}
-		token()
-		return xs
-	case json.Delim('{'):
-		obj := map[string]any{}
-		for dec.More() {
-			key := ev.text(token())
-			if _, exists := obj[key]; !exists && len(obj) >= ev.MaxCollection {
-				ev.fail("collection limit exceeded")
-			}
-			obj[key] = ev.decode(dec, depth+1)
-		}
-		token()
-		return obj
-	}
-	// Token returns only JSON scalars here. UseNumber preserves int64 precision.
-	if n, ok := first.(json.Number); ok {
-		return ev.number(string(n))
-	}
-	if str, ok := first.(string); ok {
-		return ev.str(str)
-	}
-	return first
 }

@@ -1,22 +1,5 @@
 package mz
 
-import (
-	"regexp"
-	"strconv"
-	"strings"
-)
-
-// Closures retain the frame itself so a recursive definition can see its
-// own binding once the right-hand side has finished evaluating.
-type environment struct {
-	outer  *environment
-	values map[string]any
-}
-
-func newEnvironment(outer *environment) *environment {
-	return &environment{outer: outer, values: make(map[string]any)}
-}
-
 func isSpecialForm(name string) bool {
 	switch name {
 	case "if", "define", "lambda", "let", "do", "and", "or", "->":
@@ -25,48 +8,7 @@ func isSpecialForm(name string) bool {
 	return false
 }
 
-var identifier = regexp.MustCompile(`^[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*$`)
-
-func validPath(name string) bool {
-	for _, s := range strings.Split(name, ".") {
-		_, err := strconv.ParseFloat(s, 64)
-		if !identifier.MatchString(s) || s == "nil" || s == "true" || s == "false" || err == nil {
-			return false
-		}
-	}
-	return true
-}
-
-func (ev *evaluator) bindingName(exp expression) string {
-	ev.tick(len(exp.token) / 16)
-	if strings.Contains(exp.token, ".") || !validPath(exp.token) || isSpecialForm(exp.token) {
-		ev.fail("invalid binding %q", exp.token)
-	}
-	return exp.token
-}
-
 func truth(v any) bool { return v != nil && v != false }
-
-// A lexical root shadows the entire namespace. A missing field therefore
-// never falls back to a host capability with the same dotted spelling.
-func (ev *evaluator) lookup(name string, env *environment) any {
-	ev.tick(len(name) / 16)
-	parts := strings.Split(name, ".")
-	for ; env != nil; env = env.outer {
-		ev.tick(1)
-		if v, ok := env.values[parts[0]]; ok {
-			for _, k := range parts[1:] {
-				v = ev.get(v, k)
-			}
-			return v
-		}
-	}
-	if f := ev.funcs[name]; f != nil {
-		return f
-	}
-	ev.fail("undefined symbol %s", name)
-	return nil
-}
 
 func (ev *evaluator) sequence(expressions []expression, env *environment) any {
 	var v any
@@ -104,7 +46,10 @@ func (ev *evaluator) tailSequence(expressions []expression, env *environment) an
 
 func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	old := ev.pos
-	ev.pos = exp.position
+	// Keep the call site for errors inside an embedded definition.
+	if env.library == nil {
+		ev.pos = exp.position
+	}
 	ev.depth++
 	if ev.depth > ev.MaxDepth {
 		ev.fail("evaluation depth limit exceeded")
@@ -210,7 +155,7 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 		return v
 	case "lambda":
 		ev.arity(op, len(args), 2, -1)
-		return ev.lambda(args[0], args[1:], env)
+		return ev.lambda("lambda", args[0], args[1:], env)
 	case "let":
 		ev.arity(op, len(args), 2, -1)
 		if args[0].token != "(" {
@@ -251,7 +196,9 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 		value := ev.eval(args[0], env)
 		for i := 1; i < len(args); i++ {
 			stage := args[i]
-			ev.pos = stage.position
+			if env.library == nil {
+				ev.pos = stage.position
+			}
 			if stage.token != "(" || len(stage.children) == 0 {
 				ev.fail("expected pipeline call")
 			}
@@ -268,7 +215,7 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 
 // Capture the lexical environment, but always use the evaluator supplied
 // by the caller. A saved closure must not retain a previous Eval's context.
-func (ev *evaluator) lambda(params expression, body []expression, env *environment) *procedure {
+func (ev *evaluator) lambda(signature string, params expression, body []expression, env *environment) *procedure {
 	if params.token != "(" {
 		ev.fail("expected parameter list")
 	}
@@ -283,7 +230,7 @@ func (ev *evaluator) lambda(params expression, body []expression, env *environme
 		names = append(names, name)
 	}
 	return &procedure{call: func(ev *evaluator, args []any) any {
-		ev.arity("lambda", len(args), len(names), len(names))
+		ev.arity(signature, len(args), len(names), len(names))
 		local := newEnvironment(env)
 		for i, name := range names {
 			ev.tick(1 + len(name)/16)

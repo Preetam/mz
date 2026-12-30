@@ -3,17 +3,16 @@ package mz
 import "math"
 
 var numberBuiltins = []builtin{
-	{"+ numbers...", "Add numbers.", 0, -1, arithmetic("+")},
+	{"+ numbers...", "Add numbers.", 0, -1, (*evaluator).add},
 	{"* numbers...", "Multiply numbers.", 0, -1, arithmetic("*")},
 	{"- x rest...", "Negate x or subtract the remaining numbers.", 1, -1, arithmetic("-")},
 	{"/ x y rest...", "Divide from left to right, returning a float.", 2, -1, arithmetic("/")},
 	{"% x y", "Integer remainder.", 2, 2, arithmetic("%")},
 
 	{"abs x", "Absolute value.", 1, 1, (*evaluator).abs},
-	{"min xs", "Smallest number or string in a list.", 1, 1, aggregate("min")},
-	{"max xs", "Largest number or string in a list.", 1, 1, aggregate("max")},
-	{"sum xs", "Sum a list of numbers.", 1, 1, aggregate("sum")},
-	{"mean xs", "Arithmetic mean of a nonempty list.", 1, 1, aggregate("mean")},
+	{"min xs", "Smallest number or string in a list.", 1, 1, extreme("min")},
+	{"max xs", "Largest number or string in a list.", 1, 1, extreme("max")},
+	{"sum xs", "Sum a list of numbers.", 1, 1, (*evaluator).sum},
 
 	{"floor x", "Round down to an integer value.", 1, 1, rounding(math.Floor)},
 	{"ceil x", "Round up to an integer value.", 1, 1, rounding(math.Ceil)},
@@ -79,10 +78,6 @@ func (ev *evaluator) clamp(a []any) any {
 	return a[0]
 }
 
-func aggregate(op string) func(*evaluator, []any) any {
-	return func(ev *evaluator, args []any) any { return ev.aggregate(op, ev.list(args[0])) }
-}
-
 func (ev *evaluator) abs(args []any) any {
 	x := args[0]
 
@@ -95,27 +90,50 @@ func (ev *evaluator) abs(args []any) any {
 	return x
 }
 
-func (ev *evaluator) aggregate(op string, xs []any) any {
-	ev.size(len(xs))
-	if len(xs) == 0 && op != "sum" {
-		ev.fail("%s needs a nonempty list", op)
-	}
-	if op == "min" || op == "max" {
-		v := xs[0]
-		for _, z := range xs {
-			c := ev.compare(z, v)
+func extreme(op string) func(*evaluator, []any) any {
+	return func(ev *evaluator, args []any) any {
+		xs := ev.list(args[0])
+		ev.size(len(xs))
+		if len(xs) == 0 {
+			ev.fail("%s needs a nonempty list", op)
+		}
+		best := xs[0]
+		for _, x := range xs {
+			c := ev.compare(x, best)
 			if op == "min" && c < 0 || op == "max" && c > 0 {
-				v = z
+				best = x
 			}
 		}
-		return v
+		return best
 	}
-	v := ev.arithmetic("+", xs)
-	if op == "mean" {
-		return ev.real(v) / float64(len(xs))
-	}
-	return v
 }
+
+func (ev *evaluator) sum(args []any) any {
+	xs := ev.list(args[0])
+	ev.size(len(xs))
+	return ev.add(xs)
+}
+
+// Keep the running total unboxed. Promote only at the first float so
+// integer additions before it retain their precision and wraparound.
+func (ev *evaluator) add(xs []any) any {
+	var total int64
+	for i, x := range xs {
+		if n, ok := x.(int64); ok {
+			ev.tick(1)
+			total += n
+			continue
+		}
+		result := float64(total)
+		for _, y := range xs[i:] {
+			ev.tick(1)
+			result = ev.finite(result + ev.real(y))
+		}
+		return result
+	}
+	return total
+}
+
 func arithmetic(op string) func(*evaluator, []any) any {
 	return func(ev *evaluator, args []any) any { return ev.arithmetic(op, args) }
 }
@@ -124,7 +142,7 @@ func (ev *evaluator) arithmetic(op string, a []any) any {
 	var v any = int64(0)
 	if op == "*" {
 		v = int64(1)
-	} else if op != "+" && len(a) > 1 {
+	} else if len(a) > 1 {
 		v = a[0]
 		a = a[1:]
 	}

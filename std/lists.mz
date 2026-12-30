@@ -1,0 +1,11 @@
+; First item or nil for an empty list.
+(define first (lambda (xs) (get xs 0)))
+
+; Last item or nil for an empty list.
+(define last (lambda (xs) (get xs (- (count xs) 1))))
+
+; Return a list with item added at the end.
+(define append (lambda (xs item) (concat xs [item])))
+
+; True for an empty list, map or string.
+(define empty? (lambda (xs) (= (count xs) 0)))

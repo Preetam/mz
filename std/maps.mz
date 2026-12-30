@@ -1,0 +1,4 @@
+; Count occurrences of each string in a list.
+(define frequencies
+  (lambda (xs)
+    (map-values (group-by xs identity) count)))

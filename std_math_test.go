@@ -11,6 +11,11 @@ func TestNumberBuiltins(t *testing.T) {
 		src  string
 		want any
 	}{
+		{"(+)", int64(0)},
+		{"(sum [])", int64(0)},
+		{"(sum [9223372036854775807 1])", int64(-9223372036854775808)},
+		{"(+ 9007199254740993 -9007199254740992 0.5)", 1.5},
+		{"(sum [0.5 2 3.5])", 6.0},
 		{"(floor -2.1)", -3.0},
 		{"(ceil 2.1)", 3.0},
 		{"(round 2.5)", 3.0},
@@ -36,7 +41,9 @@ func TestNumberBuiltins(t *testing.T) {
 func TestNumberBuiltinErrors(t *testing.T) {
 	rt := New(Config{})
 	for src, want := range map[string]string{
-		"(sqrt -1)": "sqrt", "(log 0)": "log", "(exp 10000)": "non-finite", "(pow -1 0.5)": "non-finite",
+		"(sum [1 2 false])":      "expected number",
+		"(+ 1e308 1e308 -1e308)": "non-finite",
+		"(sqrt -1)":              "sqrt", "(log 0)": "log", "(exp 10000)": "non-finite", "(pow -1 0.5)": "non-finite",
 		`(floor "1")`: "expected number", "(clamp 1 3 2)": "bounds", `(clamp "b" "a" "z")`: "expected number",
 	} {
 		if _, err := rt.Eval(ctx, src); err == nil || !strings.Contains(err.Error(), want) {

@@ -18,40 +18,12 @@ var listBuiltins = []builtin{
 	{"find xs predicate", "First matching item or nil.", 2, 2, (*evaluator).find},
 	{"unique xs", "Keep first occurrence of each distinct item.", 1, 1, (*evaluator).unique},
 
-	{"first xs", "First item or nil for an empty list.", 1, 1, (*evaluator).first},
-	{"last xs", "Last item or nil for an empty list.", 1, 1, (*evaluator).last},
-	{"append xs item", "Return a list with item added at the end.", 2, 2, (*evaluator).appendList},
 	{"reverse xs", "Return a list in reverse order.", 1, 1, (*evaluator).reverse},
 	{"flatten xs", "Flatten one level of nested lists.", 1, 1, (*evaluator).flatten},
 	{"zip xs ys", "Pair corresponding items up to the shorter list.", 2, 2, (*evaluator).zip},
 	{"chunk xs n", "Split a list into chunks of n items.", 2, 2, (*evaluator).chunk},
 	{"any xs predicate", "True when the predicate matches an item.", 2, 2, (*evaluator).any},
 	{"all xs predicate", "True when the predicate matches every item.", 2, 2, (*evaluator).all},
-}
-
-func (ev *evaluator) first(a []any) any {
-	xs := ev.list(a[0])
-	if len(xs) == 0 {
-		return nil
-	}
-	return xs[0]
-}
-
-func (ev *evaluator) last(a []any) any {
-	xs := ev.list(a[0])
-	if len(xs) == 0 {
-		return nil
-	}
-	return xs[len(xs)-1]
-}
-
-func (ev *evaluator) appendList(a []any) any {
-	xs := ev.list(a[0])
-	ev.size(len(xs) + 1)
-	out := make([]any, len(xs)+1)
-	copy(out, xs)
-	out[len(xs)] = a[1]
-	return out
 }
 
 func (ev *evaluator) reverse(a []any) any {
@@ -249,16 +221,21 @@ func (ev *evaluator) integerRange(a []any) any {
 	return out
 }
 
-func (ev *evaluator) concat(a []any) any {
-	out := []any{}
-
-	for _, z := range a {
-		xs := ev.list(z)
-		if len(xs) > ev.MaxCollection-len(out) {
+// Size the result first. Appending a single item to a large list should
+// copy the input only once, even when there is no spare slice capacity.
+func (ev *evaluator) concat(args []any) any {
+	n := 0
+	for _, arg := range args {
+		size := len(ev.list(arg))
+		if size > ev.MaxCollection-n {
 			ev.fail("collection limit exceeded")
 		}
-		ev.size(len(xs))
-		out = append(out, xs...)
+		n += size
+	}
+	ev.size(n)
+	out := make([]any, 0, n)
+	for _, arg := range args {
+		out = append(out, arg.([]any)...)
 	}
 	return out
 }

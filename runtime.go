@@ -50,6 +50,7 @@ type Session struct {
 
 type procedure struct {
 	description, signature string
+	source                 string
 	call                   func(*evaluator, []any) any
 }
 
@@ -57,6 +58,11 @@ func (*procedure) String() string { return "<function>" }
 
 // New builds a runtime with the standard function catalog.
 func New(c Config) *Runtime {
+	// Register copies the catalog before writing to it.
+	return &Runtime{config: c.withDefaults(), funcs: standardLibrary}
+}
+
+func (c Config) withDefaults() Config {
 	defaultTo := func(field *int, d int) {
 		if *field <= 0 {
 			*field = d
@@ -69,12 +75,7 @@ func New(c Config) *Runtime {
 	defaultTo(&c.MaxString, 1<<20)
 	defaultTo(&c.MaxSource, 1<<20)
 	defaultTo(&c.MaxResources, 64)
-	r := &Runtime{config: c, funcs: make(map[string]*procedure, len(builtins))}
-	for _, b := range builtins {
-		name, _, _ := strings.Cut(b.signature, " ")
-		r.funcs[name] = &procedure{description: b.description, signature: b.signature, call: b.call}
-	}
-	return r
+	return c
 }
 
 // Register exposes a Go handler to all sessions starting with their next Eval.

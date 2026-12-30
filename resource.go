@@ -151,21 +151,3 @@ func (rs *Resources) closeAfter(id int64) error {
 	}
 	return errors.Join(errs...)
 }
-
-func (ev *evaluator) sessionResources(_ []any) any {
-	entries := ev.resources.entries
-	ev.size(len(entries))
-	out := make([]any, len(entries))
-	for i, entry := range entries {
-		key := entry.handle.key
-		out[i] = map[string]any{"id": key.id, "kind": key.kind}
-	}
-	return out
-}
-
-func (ev *evaluator) closeResource(args []any) any {
-	if err := ev.resources.Close(args[0]); err != nil {
-		ev.raise(err)
-	}
-	return nil
-}

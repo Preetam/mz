@@ -7,6 +7,13 @@ import (
 	"unicode/utf8"
 )
 
+var collectionBuiltins = []builtin{
+	{"contains xs item", "Test list membership, map key or substring.", 2, 2, (*evaluator).contains},
+	{"count xs", "List length, map size or Unicode code point count.", 1, 1, (*evaluator).count},
+	{"get xs key", "Read a field or zero-based list index, default nil.", 2, 2, func(ev *evaluator, a []any) any { return ev.get(a[0], a[1]) }},
+	{"set xs key value", "Copy and update a map or list.", 3, 3, (*evaluator).set},
+}
+
 func (ev *evaluator) get(x, key any) any {
 	switch v := x.(type) {
 	case map[string]any:
