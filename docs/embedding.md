@@ -30,7 +30,7 @@ func double(_ context.Context, args []any) (any, error) {
 	default:
 		return nil, errors.New("expected an integer")
 	}
-	return n.Lsh(&n, 1), nil
+	return n.Mul(&n, big.NewInt(2)), nil
 }
 
 func main() {
