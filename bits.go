@@ -7,8 +7,8 @@ var bitBuiltins = []builtin{
 	{"bits.or x y", "Bitwise OR.", 2, 2, integers(func(x, y int64) int64 { return x | y })},
 	{"bits.xor x y", "Bitwise exclusive OR.", 2, 2, integers(func(x, y int64) int64 { return x ^ y })},
 	{"bits.not x", "Invert all 64 bits.", 1, 1, func(ev *evaluator, a []any) any { return ^ev.integerArg(a, 0) }},
-	{"bits.shl x n", "Shift left by n nonnegative bits.", 2, 2, shift(true)},
-	{"bits.shr x n", "Arithmetic right shift by n nonnegative bits.", 2, 2, shift(false)},
+	{"bits.shift-left x n", "Shift left by n nonnegative bits.", 2, 2, shift(true)},
+	{"bits.shift-right x n", "Arithmetic right shift by n nonnegative bits.", 2, 2, shift(false)},
 }
 
 func integers(op func(int64, int64) int64) func(*evaluator, []any) any {
