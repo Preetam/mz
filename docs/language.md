@@ -28,7 +28,7 @@ exponents. Other tokens denote symbols. Binding names match
 numeric tokens and special forms. Names are case sensitive.
 
 `type` returns one of `nil`, `boolean`, `integer`, `float`, `string`, `list`,
-`map`, `time`, `duration`, `function`, `error` or `resource`. Only nil and false are falsey.
+`map`, `time`, `function`, `error` or `resource`. Only nil and false are falsey.
 An empty string, empty collection and zero are all truthy.
 
 ## Evaluation and binding
@@ -104,20 +104,18 @@ by UTF-8 byte order without normalization. Lists compare element by element
 in order. Maps compare by keys and recursively equal values, independently
 of insertion order. Functions and handles compare by identity. Use
 `errors.is` for error matching across wrappers. Other distinct types compare
-unequal. Ordering accepts pairs of numbers, strings, times or durations.
-Times compare by instant, durations by elapsed length.
+unequal. Ordering accepts pairs of numbers, strings or times.
+Times compare by instant.
 
 ## Dates and times
 
 Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps with Z or a numeric
 offset, and 24-hour clocks (`HH:MM` or `HH:MM:SS` with optional fractional
-seconds). The `time` and `duration` types are immutable. Numeric operators
-reject both. `time.parse` and `time.from-unix` return times. `time.duration`
-and `time.sub` return durations. `time.add` requires a duration.
-
-`json.stringify` writes RFC 3339 and Go duration strings. `json.parse`
-leaves them as strings. Use `time.parse` without a layout to recover an
-RFC 3339 instant and `time.duration` to recover a duration.
+seconds). Times are immutable. Durations are ordinary integer nanoseconds.
+`time.duration` and `time.sub` return integers. `time.add` takes a time
+and a signed int64 count of nanoseconds. `time.parse` and `time.from-unix`
+return times. JSON preserves durations as integers and encodes times as
+RFC 3339 strings. Use `time.parse` to restore an instant after decoding.
 
 ### Parse and format
 
@@ -152,8 +150,17 @@ Unix conversions use whole seconds, rounding down. Years must fit 0000–9999.
 `time.sub` subtracts its second argument from its first, like `-`.
 Two clocks share the same date. Use timestamps to cross midnight.
 Durations use Go units from ns through h. Differences beyond the Go
-duration range (about 292 years) fail. `time.hours`, `time.minutes` and
-`time.seconds` return fractional values as floats.
+duration range (about 292 years) fail. The helpers `time.hours`, `time.minutes`,
+`time.seconds`, `time.milliseconds` and `time.microseconds` convert int64
+nanoseconds to fractional units as floats. Keep integer nanoseconds for
+exact calculations. Use `div` for whole units.
+
+```lisp
+(define elapsed (+ (time.duration "1h") (time.duration "30m")))
+(time.format-duration elapsed)         ; "1h30m0s"
+(time.hours elapsed)                   ; 1.5
+(div elapsed (time.duration "1m"))     ; 90
+```
 
 ### Calendar time
 

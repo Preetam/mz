@@ -23,7 +23,8 @@ start at zero. Use (if test yes no) and (let ((x expr)) body).
 
 Use (time.add-date "2024-02-28" 0 0 1) for years, months and days.
 (time.days-between start end) counts calendar days. For elapsed hours use
-(time.hours (time.sub "12:30" "09:00")). Add durations with
+(time.hours (time.sub "12:30" "09:00")). Durations are integer nanoseconds.
+Use (time.format-duration ns) for display. Add elapsed time with
 (time.add t (time.duration "1h30m")). Clocks share a day.
 Use RFC3339 timestamps across midnight. See (help "time").
 

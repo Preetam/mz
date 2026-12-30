@@ -22,30 +22,29 @@ func TestCalendarAndClock(t *testing.T) {
 		`(time.add-date "2024-01-31" 0 1 0)`:                                                 "2024-03-02",
 		`(time.add-date "2024-02-29" 1 0 0)`:                                                 "2025-03-01",
 		`(time.add "1970-01-01T00:00:00Z" (time.duration "-1ns"))`:                           "1969-12-31T23:59:59.999999999Z",
-		`(time.sub "2025-01-01T01:00:00+01:00" "2025-01-01T00:00:00Z")`:                      "0s",
+		`(time.sub "2025-01-01T01:00:00+01:00" "2025-01-01T00:00:00Z")`:                      "0",
 		`(time.hours (time.sub "12:30" "09:00"))`:                                            "3.5",
 		`(time.unix "1969-12-31T23:59:59.9Z")`:                                               "-1",
 		`(-> 1700000000 (time.from-unix) (time.unix))`:                                       "1700000000",
-		`(time.duration "-1h30m")`:                                                           "-1h30m0s",
+		`(time.duration "-1h30m")`:                                                           "-5400000000000",
 		`(time.add-date "2024-02-28" 0 0 1)`:                                                 "2024-02-29",
 		`(time.add-date "2024-03-01" 0 0 -1)`:                                                "2024-02-29",
 		`(time.days-between "2024-03-01" "2024-02-28")`:                                      "-2",
 		`(time.days-between "2025-03-09T00:00:00-05:00" "2025-03-10T00:00:00-04:00")`:        "1",
-		`(time.sub "2025-03-10T00:00:00-04:00" "2025-03-09T00:00:00-05:00")`:                 "23h0m0s",
+		`(time.sub "2025-03-10T00:00:00-04:00" "2025-03-09T00:00:00-05:00")`:                 "82800000000000",
 		`(time.days-between "2025-03-09T04:30:00Z" "2025-03-09T05:30:00Z" "NY")`:             "1",
 		`(time.format "2025-03-09T07:00:00Z" "15:04" "NY")`:                                  "03:00",
 		`(time.format "2024-02-29" "Monday")`:                                                "Thursday",
 		`(time.format "14:30" "3:04 PM")`:                                                    "2:30 PM",
-		`(time.sub "00:00" "23:59")`:                                                         "-23h59m0s",
-		`(time.sub "00:00:01" "00:00:00.25")`:                                                "750ms",
+		`(time.sub "00:00" "23:59")`:                                                         "-86340000000000",
+		`(time.sub "00:00:01" "00:00:00.25")`:                                                "750000000",
 	} {
 		check(t, s, src, want)
 	}
 	for _, src := range []string{
-		`(time.add (time.from-unix 0) 3600)`,
-		`(+ (time.duration "1s") 1)`,
-		`(< (time.duration "1s") 1)`,
-		`(time.seconds 1)`,
+		`(time.add (time.from-unix 0) 1.5)`,
+		`(time.hours "1h")`,
+		`(time.format-duration 9223372036854775808)`,
 		`(time.sub "2400-01-01T00:00:00Z" "1900-01-01T00:00:00Z")`,
 		`(time.parse "Feb 30" "Jan 2")`,
 		`(time.from-unix 253402300800)`,
@@ -68,7 +67,7 @@ func TestNativeTimeValues(t *testing.T) {
 	rt := New(Config{})
 	epoch := time.Unix(0, 0).UTC()
 	if err := rt.Register("clock.echo t d", "Echo time values.", func(_ context.Context, args []any) (any, error) {
-		if len(args) != 2 || args[0] != epoch || args[1] != time.Minute {
+		if len(args) != 2 || args[0] != epoch || args[1] != int64(time.Minute) {
 			t.Errorf("unexpected arguments %#v", args)
 		}
 		return []any{epoch, time.Minute}, nil
@@ -82,17 +81,20 @@ func TestNativeTimeValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := r.Value.([]any)
-	if got[0] != epoch || got[1] != time.Minute {
+	if got[0] != epoch || got[1] != int64(time.Minute) {
 		t.Fatalf("lost Go types %#v", got)
 	}
 	for src, want := range map[string]string{
-		`[(type t) (type d) (type (time.add t d)) (type (time.sub t t))]`: `["time","duration","time","duration"]`,
-		`(json.stringify [t d])`:                                                             `["1970-01-01T00:00:00Z","1m0s"]`,
-		`(map (json.parse (json.stringify [t d])) type)`:                                     `["string","string"]`,
+		`[(type t) (type d) (type (time.add t d)) (type (time.sub t t))]`: `["time","integer","time","integer"]`,
+		`(json.stringify [t d])`:                                                             `["1970-01-01T00:00:00Z",60000000000]`,
+		`(map (json.parse (json.stringify [t d])) type)`:                                     `["string","integer"]`,
 		`(= t (time.parse "1970-01-01T01:00:00+01:00"))`:                                     "true",
-		`(= [t d] [(time.parse (str t)) (time.duration (str d))])`:                           "true",
-		`[(= t (str t)) (= d 60000000000) (< t (time.add t d)) (> d (time.duration "59s"))]`: "[false,false,true,true]",
-		`(sort [d (time.duration "-1s")])`:                                                   `["-1s","1m0s"]`,
+		`(= [t d] [(time.parse (str t)) (time.duration (time.format-duration d))])`:          "true",
+		`[(= t (str t)) (= d 60000000000) (< t (time.add t d)) (> d (time.duration "59s"))]`: "[false,true,true,true]",
+		`(sort [d (time.duration "-1s")])`:                                                   `[-1000000000,60000000000]`,
+		`(time.format-duration (+ (time.duration "1h") (time.duration "30m")))`:              "1h30m0s",
+		`(-> (time.add t (+ d 1)) (time.sub (time.add t d)) (json.stringify) (json.parse))`:  "1",
+		`[(time.milliseconds 1500000) (time.microseconds -1500)]`:                            "[1.5,-1.5]",
 		`[(time.minutes d) (time.seconds d)]`:                                                "[1,60]",
 	} {
 		check(t, s, src, want)

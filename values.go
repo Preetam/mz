@@ -1,7 +1,6 @@
 package mz
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"math"
@@ -88,8 +87,6 @@ func (ev *evaluator) render(v any, raw bool) string {
 		switch x := v.(type) {
 		case time.Time:
 			return ev.str(x.Format(time.RFC3339Nano))
-		case time.Duration:
-			return ev.str(x.String())
 		case string:
 			return ev.str(x)
 		case nil:
@@ -106,8 +103,6 @@ func (ev *evaluator) render(v any, raw bool) string {
 		switch x := v.(type) {
 		case time.Time:
 			put(strconv.Quote(x.Format(time.RFC3339Nano)))
-		case time.Duration:
-			put(strconv.Quote(x.String()))
 		case *big.Int:
 			ev.tick(len(x.Bits()))
 			put(x.String())
@@ -252,8 +247,6 @@ func (ev *evaluator) compare(a, b any) int {
 			ev.fail("cannot compare time with %s", typeName(b))
 		}
 		return x.Compare(y)
-	case time.Duration:
-		return cmp.Compare(x, ev.durationValue(b))
 	}
 	if s, ok := a.(string); ok {
 		return strings.Compare(ev.str(s), ev.text(b))

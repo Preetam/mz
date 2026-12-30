@@ -54,8 +54,6 @@ func typeName(x any) string {
 		return "boolean"
 	case time.Time:
 		return "time"
-	case time.Duration:
-		return "duration"
 	case int64, *big.Int:
 		return "integer"
 	case float64:

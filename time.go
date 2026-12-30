@@ -5,12 +5,15 @@ import "time"
 var timeBuiltins = []builtin{
 	{"time.parse text [layout [zone]]", "Parse a time using RFC3339 or a Go layout. Missing zones default to UTC.", 1, 3, (*evaluator).readTime},
 	{"time.format value layout [zone]", "Format a date, timestamp or clock with a Go layout such as 2006-01-02.", 2, 3, (*evaluator).formatTime},
-	{"time.duration text", "Parse a Go duration such as 1h30m or -250ms into a duration.", 1, 1, (*evaluator).duration},
-	{"time.hours duration", "Fractional hours.", 1, 1, durationUnit(time.Duration.Hours)},
-	{"time.minutes duration", "Fractional minutes.", 1, 1, durationUnit(time.Duration.Minutes)},
-	{"time.seconds duration", "Fractional seconds.", 1, 1, durationUnit(time.Duration.Seconds)},
-	{"time.add timestamp duration [zone]", "Add a duration and return a time.", 2, 3, (*evaluator).addTime},
-	{"time.sub end start", "Return the duration end minus start for two timestamps or two same-day clocks.", 2, 2, (*evaluator).subTime},
+	{"time.duration text", "Parse a Go duration such as 1h30m or -250ms into integer nanoseconds.", 1, 1, (*evaluator).duration},
+	{"time.format-duration nanos", "Format integer nanoseconds as text such as 1h30m0s.", 1, 1, func(ev *evaluator, a []any) any { return ev.str(time.Duration(ev.integerArg(a, 0)).String()) }},
+	{"time.hours nanos", "Convert nanoseconds to fractional hours.", 1, 1, durationUnit(time.Hour)},
+	{"time.minutes nanos", "Convert nanoseconds to fractional minutes.", 1, 1, durationUnit(time.Minute)},
+	{"time.seconds nanos", "Convert nanoseconds to fractional seconds.", 1, 1, durationUnit(time.Second)},
+	{"time.milliseconds nanos", "Convert nanoseconds to fractional milliseconds.", 1, 1, durationUnit(time.Millisecond)},
+	{"time.microseconds nanos", "Convert nanoseconds to fractional microseconds.", 1, 1, durationUnit(time.Microsecond)},
+	{"time.add timestamp nanos [zone]", "Add integer nanoseconds and return a time.", 2, 3, (*evaluator).addTime},
+	{"time.sub end start", "Return end minus start in nanoseconds for two timestamps or two same-day clocks.", 2, 2, (*evaluator).subTime},
 	{"time.add-date value years months days [zone]", "Shift a date or timestamp by calendar units using Go AddDate normalization.", 4, 5, (*evaluator).addDate},
 	{"time.days-between start end [zone]", "Count signed calendar days from start to end, ignoring time of day.", 2, 3, (*evaluator).daysBetween},
 	{"time.unix timestamp", "Whole seconds since 1970-01-01T00:00:00Z, rounded down.", 1, 1, (*evaluator).unixSeconds},
@@ -135,23 +138,17 @@ func (ev *evaluator) duration(a []any) any {
 	if err != nil {
 		ev.fail("invalid duration, expected e.g. 1h30m or -250ms")
 	}
-	return d
+	return int64(d)
 }
 
-func (ev *evaluator) durationValue(v any) time.Duration {
-	d, ok := v.(time.Duration)
-	if !ok {
-		ev.fail("expected duration, got %s", typeName(v))
+func durationUnit(unit time.Duration) func(*evaluator, []any) any {
+	return func(ev *evaluator, a []any) any {
+		return float64(ev.integerArg(a, 0)) / float64(unit)
 	}
-	return d
-}
-
-func durationUnit(unit func(time.Duration) float64) func(*evaluator, []any) any {
-	return func(ev *evaluator, a []any) any { return unit(ev.durationValue(a[0])) }
 }
 
 func (ev *evaluator) addTime(a []any) any {
-	t := ev.instant(a[0]).Add(ev.durationValue(a[1]))
+	t := ev.instant(a[0]).Add(time.Duration(ev.integerArg(a, 1)))
 	return ev.checkedTime(ev.inZone(t, timestamp, a[2:]))
 }
 
@@ -166,7 +163,7 @@ func (ev *evaluator) subTime(a []any) any {
 	if !start.Add(d).Equal(end) {
 		ev.fail("duration out of range")
 	}
-	return d
+	return int64(d)
 }
 
 func (ev *evaluator) unixSeconds(a []any) any {
