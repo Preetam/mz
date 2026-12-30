@@ -1,0 +1,11 @@
+; A module returns a map. Only the returned fields are public.
+(fs.write "stats.mz"
+  "(define spread (lambda (xs) (- (max xs) (min xs)))) {\"spread\" spread}")
+(define stats (import "stats.mz"))
+
+; A script runs in the caller's scope and can use the imported module.
+(fs.write "report.mz" "(stats.spread samples)")
+(define samples [15 5 30])
+(define result (run "report.mz"))
+(assert (= result 25))
+result

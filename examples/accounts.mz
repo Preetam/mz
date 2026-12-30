@@ -1,0 +1,13 @@
+(define accounts [
+  {"name" "Alice" "revenue" 100}
+  {"name" "Bob" "revenue" 500}
+  {"name" "Carol" "revenue" 300}
+])
+
+(define large
+  (filter accounts
+    (lambda (a) (> (get a "revenue") 200))))
+
+{"count" (count large)
+ "revenue" (sum (pluck large "revenue"))
+ "names" (pluck large "name")}

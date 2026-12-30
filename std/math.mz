@@ -1,0 +1,9 @@
+; Arithmetic mean of a nonempty list.
+(define mean
+  (lambda (xs)
+    (if (= xs [])
+        (error "mean needs a nonempty list")
+        (/ (sum xs) (count xs)))))
+
+; Multiply a number by itself.
+(define square (lambda (x) (* x x)))

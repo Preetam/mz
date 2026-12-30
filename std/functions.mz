@@ -1,0 +1,8 @@
+; Return the argument unchanged.
+(define identity (lambda (x) x))
+
+; Return a unary function that applies g and then f.
+(define compose (lambda (f g) (lambda (x) (f (g x)))))
+
+; Return a unary predicate that negates the result of f.
+(define complement (lambda (f) (lambda (x) (not (f x)))))

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.24.x', stable]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Check formatting
+        if: matrix.go == '1.24.x'
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then
+            gofmt -d .
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test -cover ./...
+      - name: Build standalone CLI
+        run: CGO_ENABLED=0 go build ./cmd/mz
+      - name: Check for data races
+        if: matrix.go == 'stable'
+        run: go test -race ./...
+      - name: Fuzz parser
+        if: matrix.go == 'stable'
+        run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 10s .

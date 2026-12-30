@@ -1,0 +1,13 @@
+; Total sales by region from a whitespace-separated report.
+(define report "North  12.50\nSouth  24\nNorth  7.50\n")
+
+(define sales
+  (-> report
+      (strings.lines)
+      (map strings.fields)
+      (map (lambda (row)
+             {"region" (first row) "amount" (number (last row))}))))
+
+(-> sales
+    (group-by "region")
+    (map-values (lambda (rows) (sum (pluck rows "amount")))))

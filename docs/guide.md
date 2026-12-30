@@ -1,0 +1,25 @@
+Use mz.eval to run Mazaa Lisp. Multiple forms run left to right. The last
+value returns. Definitions persist within a session. Only nil and false
+are falsey. Semicolons start line comments.
+
+```lisp
+(define rows [{"name" "A" "score" 42} {"name" "B" "score" 81}])
+(-> rows
+    (filter (lambda (x) (> x.score 50)))
+    (sort-by "score" "desc")
+    (pluck "name"))
+; ["B"]
+```
+
+Calls take data first. Each pipeline stage inserts the prior result first.
+Collections are immutable. Use (get row "key") or row.key. List indexes
+start at zero. Use (if test yes no) and (let ((x expr)) body).
+
+Discover capabilities with (help), (help "strings"), (help "map"),
+(session.vars), (examples) and (examples "analysis"). Bind effectful
+results once before reusing them. Errors propagate unless caught with
+(try expr (catch err recovery)). Earlier effects survive errors.
+
+If (help) includes fs.read, use (run "script.mz") for shared scope or
+(define lib (import "lib.mz")) for a cached module. A module returns
+its final value, often a map of functions.
