@@ -118,6 +118,10 @@ of insertion order. Functions and handles compare by identity. Use
 unequal. Ordering accepts pairs of numbers, strings or times.
 Times compare by instant.
 
+`str` joins the display text of its arguments without separators.
+`(str)` returns `""`, `(str nil)` returns `"nil"`, and `(str 225 "m")`
+returns `"225m"`. The string limit applies to the combined result.
+
 ## Dates and times
 
 Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps with Z or a numeric

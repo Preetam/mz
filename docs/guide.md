@@ -6,7 +6,7 @@ Write lists as [a b] and maps as {"key" value}, without commas or colons.
 Bindings in one let cannot see each other, so nest let or use define.
 Common names are (count xs), (sum xs), (mean xs), (math.round x),
 (math.floor x) and (math.ceil x). These rounding functions return integers.
-Use (map xs list) to wrap each item in a list. Use nested let instead of let*.
+Use nested let instead of let*.
 
 ```lisp
 (define rows [{"name" "A" "score" 42} {"name" "B" "score" 81}])

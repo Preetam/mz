@@ -345,3 +345,14 @@ func (ev *evaluator) calc(op string, a, b any) any {
 	}
 	panic("unknown arithmetic operator")
 }
+
+func (ev *evaluator) stringify(args []any) any {
+	if len(args) == 1 {
+		return ev.render(args[0], true)
+	}
+	var b strings.Builder
+	for _, v := range args {
+		ev.write(&b, ev.render(v, true))
+	}
+	return b.String()
+}

@@ -33,3 +33,16 @@ func TestTextBuiltinLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestVariadicStr(t *testing.T) {
+	s := New(Config{}).NewSession()
+	defer s.Close()
+	check(t, s, `(str)`, "")
+	check(t, s, `(str 225 "m")`, "225m")
+	check(t, s, `(str nil ":" true ":" [1 2])`, "nil:true:[1,2]")
+	check(t, s, `(time.minutes (time.duration (str 225 "m")))`, "225")
+	limited := New(Config{MaxString: 4})
+	if _, err := limited.Eval(ctx, `(str "ab" "cde")`); err == nil {
+		t.Fatal("expected combined string limit error")
+	}
+}

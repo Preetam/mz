@@ -35,7 +35,7 @@ var coreBuiltins = []builtin{
 
 	{"not x", "True for nil and false.", 1, 1, func(ev *evaluator, a []any) any { return !truth(a[0]) }},
 	{"type x", "Return the type name.", 1, 1, func(ev *evaluator, a []any) any { return typeName(a[0]) }},
-	{"str x", "Convert a value to display text.", 1, 1, func(ev *evaluator, a []any) any { return ev.render(a[0], true) }},
+	{"str values...", "Join display text without separators. With no arguments return an empty string.", 0, -1, (*evaluator).stringify},
 	{"number x", "Parse numeric text or return a number.", 1, 1, func(ev *evaluator, a []any) any { return ev.number(a[0]) }},
 }
 
