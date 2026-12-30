@@ -7,7 +7,7 @@ import (
 
 var timeBuiltins = []builtin{
 	{"time.parse text [layout [zone]]", "Parse a time using RFC3339 or a Go layout. Local timestamps require a host location or explicit offset.", 1, 3, (*evaluator).readTime},
-	{"time.format value layout [zone]", "Format a date, timestamp or clock with a Go layout such as 2006-01-02.", 2, 3, (*evaluator).formatTime},
+	{"time.format value layout [zone]", "Format a date, timestamp or clock with a Go layout such as 2006-01-02. Use IANA zones like Asia/Tokyo.", 2, 3, (*evaluator).formatTime},
 	{"time.weekday value [zone]", "English weekday name for a date or timestamp.", 1, 2, (*evaluator).weekday},
 	{"time.duration text", "Parse a Go duration such as 1h30m or -250ms into integer nanoseconds.", 1, 1, (*evaluator).duration},
 	{"time.format-duration nanos", "Format nanoseconds as text, rounding to the nearest nanosecond.", 1, 1, (*evaluator).formatDuration},
@@ -116,8 +116,7 @@ func validTimestamp(s string) bool {
 	return offset[1:3] < "24" && offset[4:] < "60"
 }
 
-// Only host-supplied locations are accessible. A numeric RFC3339 offset
-// identifies an instant but carries no rules for future DST transitions.
+// A fixed offset carries no rules for future daylight saving transitions.
 func (ev *evaluator) location(zone []any, fallback *time.Location) *time.Location {
 	if len(zone) == 0 {
 		return fallback
@@ -126,9 +125,13 @@ func (ev *evaluator) location(zone []any, fallback *time.Location) *time.Locatio
 	if name == "UTC" {
 		return time.UTC
 	}
-	loc := ev.TimeZones[name]
-	if loc == nil {
+	load := zones()[name]
+	if load == nil {
 		ev.fail("unknown time zone %q", name)
+	}
+	loc, err := load()
+	if err != nil {
+		ev.fail("load time zone %q: %v", name, err)
 	}
 	return loc
 }

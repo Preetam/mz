@@ -13,9 +13,8 @@ import (
 
 // Config sets host capabilities and limits. Nonpositive limits select defaults.
 type Config struct {
-	DefaultTimeLocation *time.Location            // Optional location for local timestamp input and instant display.
-	TimeZones           map[string]*time.Location // Optional named zones available to time functions.
-	Workspace           Workspace                 // Optional filesystem shared by sessions of this runtime.
+	DefaultTimeLocation *time.Location // Optional location for local timestamp input and instant display.
+	Workspace           Workspace      // Optional filesystem shared by sessions of this runtime.
 
 	MaxSteps      int // Work budget, including collection and string processing.
 	MaxDepth      int // Independent limits on active calls, file loads, syntax and data nesting.
@@ -65,7 +64,6 @@ func (*procedure) String() string { return "<function>" }
 
 // New builds a runtime with the standard function catalog.
 func New(c Config) *Runtime {
-	c.TimeZones = maps.Clone(c.TimeZones)
 	// Register copies the catalog before writing to it.
 	r := &Runtime{config: c.withDefaults(), funcs: standardLibrary, bindings: standardBindings}
 	if c.Workspace != nil {

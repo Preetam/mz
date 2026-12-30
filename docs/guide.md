@@ -26,7 +26,7 @@ months, days. (time.days-between start end) counts calendar days.
 (time.hours (time.sub "12:30" "09:00")) returns 3.5.
 (time.add "19:25" (time.duration "2h47m")) returns "22:12".
 Across midnight use timestamps. Include Z or an offset unless the host
-sets a default zone. See (help "time").
+sets a default zone. Use IANA zone names like Asia/Tokyo. See (help "time").
 
 Discover capabilities with (help), (help "strings"), (help "map"),
 (session.vars), (examples) and (examples "analysis"). Bind effectful

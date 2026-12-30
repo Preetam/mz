@@ -185,7 +185,7 @@ Component limits are 10,000 years, 120,000 months and 3,660,000 days.
 
 ### Zones
 
-UTC is built in. Hosts expose named locations through `Config.TimeZones`.
+Use UTC or an IANA name such as `Asia/Tokyo`. Mazaa bundles the zone database.
 An explicit zone argument overrides the default. With no default, timestamps
 need an offset or Z and retain that offset.
 
