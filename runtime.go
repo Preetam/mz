@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-// Config sets per-evaluation limits. Nonpositive fields select defaults.
+// Config sets runtime limits. Nonpositive fields select defaults.
 type Config struct {
 	MaxSteps      int // Work budget, including collection and string processing.
 	MaxDepth      int // Parser nesting, evaluation stack and nested values.
@@ -18,6 +18,7 @@ type Config struct {
 	MaxCollection int // Elements per collection.
 	MaxString     int // Bytes per string.
 	MaxSource     int // Bytes per program.
+	MaxResources  int // Live resources per session.
 }
 
 // Result contains the final value and captured print output. Output remains
@@ -41,9 +42,10 @@ var ErrSessionClosed = errors.New("session closed")
 // Session serializes evaluations in one persistent lexical environment.
 // Use separate sessions for independent conversations.
 type Session struct {
-	mu   sync.Mutex
-	rt   *Runtime
-	root *environment
+	mu        sync.Mutex
+	rt        *Runtime
+	root      *environment
+	resources Resources
 }
 
 type procedure struct {
@@ -66,6 +68,7 @@ func New(c Config) *Runtime {
 	defaultTo(&c.MaxCollection, 100_000)
 	defaultTo(&c.MaxString, 1<<20)
 	defaultTo(&c.MaxSource, 1<<20)
+	defaultTo(&c.MaxResources, 64)
 	r := &Runtime{config: c, funcs: make(map[string]*procedure, len(builtins))}
 	for _, b := range builtins {
 		name, _, _ := strings.Cut(b.signature, " ")
@@ -78,6 +81,17 @@ func New(c Config) *Runtime {
 // The first word of signature is the function name, as in "example.double x".
 // The remaining words document arguments for help. The handler validates them.
 func (r *Runtime) Register(signature, description string, handler Handler) error {
+	if handler == nil {
+		return errors.New("nil handler")
+	}
+	return r.RegisterWithResources(signature, description, func(ctx context.Context, _ *Resources, args []any) (any, error) {
+		return handler(ctx, args)
+	})
+}
+
+// RegisterWithResources registers a capability that may create, borrow or
+// close session resources. Its signature follows the same rules as Register.
+func (r *Runtime) RegisterWithResources(signature, description string, handler ResourceHandler) error {
 	signature = strings.TrimSpace(signature)
 	name, _, _ := strings.Cut(signature, " ")
 	if !validPath(name) || isSpecialForm(name) || strings.ContainsAny(signature, "()\r\n\t") {
@@ -99,11 +113,7 @@ func (r *Runtime) Register(signature, description string, handler Handler) error
 		signature:   signature,
 		description: description,
 		call: func(ev *evaluator, args []any) any {
-			value, err := handler.call(ev.ctx, name, ev.exportValue(args).([]any))
-			if err != nil {
-				ev.raise(err)
-			}
-			return ev.importValue(value)
+			return ev.callHost(name, handler, args)
 		},
 	}
 	return nil
@@ -111,21 +121,32 @@ func (r *Runtime) Register(signature, description string, handler Handler) error
 
 // NewSession creates an isolated environment that shares registered functions.
 func (r *Runtime) NewSession() *Session {
-	return &Session{rt: r, root: newEnvironment(nil)}
+	return &Session{
+		rt:        r,
+		root:      newEnvironment(nil),
+		resources: Resources{limit: r.config.MaxResources},
+	}
 }
 
-// Close waits for the current evaluation and releases the session's bindings.
+// Close waits for any evaluation and closes live resources in reverse order.
+// It attempts every cleanup and combines failures with errors.Join.
 // Repeated calls are safe. Eval returns an error after Close.
-func (s *Session) Close() {
+func (s *Session) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.root = nil
+	return s.resources.closeAfter(0)
 }
 
-// Eval runs a program in a temporary session.
-func (r *Runtime) Eval(ctx context.Context, src string) (Result, error) {
+// Eval runs a program in a temporary session. It closes all resources before
+// returning, even handles contained in the result. Use NewSession to reuse them.
+func (r *Runtime) Eval(ctx context.Context, src string) (result Result, err error) {
 	s := r.NewSession()
-	defer s.Close()
+	defer func() {
+		if closeErr := s.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
 	return s.Eval(ctx, src)
 }
 
@@ -138,6 +159,7 @@ func (s *Session) Eval(ctx context.Context, src string) (res Result, err error) 
 	}
 	ev := s.rt.newEvaluator(ctx)
 	ev.globals = s.root.values
+	ev.resources = &s.resources
 	body, err := ev.parse(src)
 	if err != nil {
 		return Result{}, err

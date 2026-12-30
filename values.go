@@ -108,6 +108,11 @@ func (ev *evaluator) render(v any, raw bool) string {
 				encode(x[k], d+1)
 			}
 			put("}")
+		case Resource:
+			if !raw {
+				ev.fail("cannot encode resource as JSON")
+			}
+			put(x.String())
 		case *procedure:
 			if !raw {
 				ev.fail("cannot encode function as JSON")

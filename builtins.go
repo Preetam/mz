@@ -57,6 +57,8 @@ var builtins = []builtin{
 	{"assert condition [message]", "Fail if condition is false or nil.", 1, 2, (*evaluator).assert},
 	{"error message", "Abort evaluation with a message.", 1, 1, (*evaluator).failWithMessage},
 	{"help [name]", "Describe a function, list a namespace, or list all functions.", 0, 1, (*evaluator).help},
+	{"session.resources", "List open resource IDs and kinds in creation order.", 0, 0, (*evaluator).sessionResources},
+	{"resource.close handle", "Close a session resource and invalidate its aliases.", 1, 1, (*evaluator).closeResource},
 	{"session.vars", "List top-level bindings by name and type.", 0, 0, (*evaluator).sessionVars},
 
 	{"count xs", "List length, map size or Unicode code point count.", 1, 1, (*evaluator).count},
@@ -176,6 +178,8 @@ func typeName(x any) string {
 		return "list"
 	case map[string]any:
 		return "map"
+	case Resource:
+		return "resource"
 	default:
 		return "function"
 	}

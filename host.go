@@ -3,6 +3,7 @@ package mz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -14,14 +15,40 @@ import (
 // validate its arguments and avoid re-entering the calling session.
 type Handler func(ctx context.Context, args []any) (any, error)
 
+// A handler may allocate several objects before returning an error, or
+// return a value we cannot import. Only unwind its own allocations.
+func (ev *evaluator) callHost(name string, handler ResourceHandler, args []any) any {
+	copied := ev.exportValue(args).([]any)
+	before := ev.resources.nextID
+	value, err := handler.call(ev.ctx, ev.resources, name, copied)
+	if before != ev.resources.nextID {
+		defer ev.rollbackResources(before)
+	}
+	if err != nil {
+		ev.raise(err)
+	}
+	return ev.importValue(value)
+}
+
+// Keep the original source location and cause, including cancellation.
+func (ev *evaluator) rollbackResources(before int64) {
+	if v := recover(); v != nil {
+		cleanup := ev.resources.closeAfter(before)
+		if failure, ok := v.(evalFailure); ok && cleanup != nil {
+			failure.err.Cause = errors.Join(failure.err.Cause, cleanup)
+		}
+		panic(v)
+	}
+}
+
 // Recover only around host code. An interpreter bug should fail its tests.
-func (h Handler) call(ctx context.Context, name string, args []any) (value any, err error) {
+func (h ResourceHandler) call(ctx context.Context, resources *Resources, name string, args []any) (value any, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			err = fmt.Errorf("handler %s panicked: %v", name, v)
 		}
 	}()
-	return h(ctx, args)
+	return h(ctx, resources, args)
 }
 
 func (ev *evaluator) exportValue(v any) any { return ev.convert(v, toHost, 0) }
@@ -39,6 +66,16 @@ const (
 func (ev *evaluator) convert(v any, dir direction, depth int) any {
 	ev.checkDepth(depth)
 	switch x := v.(type) {
+	case Resource:
+		if x.key == nil {
+			ev.fail("invalid resource handle")
+		}
+		if dir == fromHost {
+			if _, err := ev.resources.index(x); err != nil {
+				ev.raise(err)
+			}
+		}
+		return x
 	case *procedure:
 		if dir == fromHost {
 			ev.fail("cannot import a function from Go")

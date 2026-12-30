@@ -11,6 +11,7 @@ import (
 // An evaluator lives for one evaluation. Closures capture environments only,
 // so invoking a saved function always uses the current budget and context.
 type evaluator struct {
+	resources *Resources
 	budget
 	pos     position
 	depth   int
