@@ -27,23 +27,28 @@ var numberBuiltins = []builtin{
 
 // Integer operations never coerce a float, even when it is integral.
 func (ev *evaluator) integerArg(a []any, i int) int64 {
-	n, ok := a[i].(int64)
-	if !ok {
-		ev.badArgument(i+1, "integer", a[i])
+	if isInteger(a[i]) {
+		return ev.integer(a[i])
 	}
-	return n
+	ev.badArgument(i+1, "integer", a[i])
+	return 0
 }
 
 func division(remainder bool) func(*evaluator, []any) any {
+	op := "div"
+	if remainder {
+		op = "%"
+	}
 	return func(ev *evaluator, a []any) any {
-		x, y := ev.integerArg(a, 0), ev.integerArg(a, 1)
-		if y == 0 {
+		for i, x := range a {
+			if !isInteger(x) {
+				ev.badArgument(i+1, "integer", x)
+			}
+		}
+		if a[1] == int64(0) {
 			ev.fail("division by zero")
 		}
-		if remainder {
-			return x % y
-		}
-		return x / y
+		return ev.integerOp(op, a[0], a[1])
 	}
 }
 
@@ -51,8 +56,8 @@ func division(remainder bool) func(*evaluator, []any) any {
 // for integers above 2^53. Integer inputs already have no fractional part.
 func rounding(round func(float64) float64) func(*evaluator, []any) any {
 	return func(ev *evaluator, args []any) any {
-		if n, ok := args[0].(int64); ok {
-			return n
+		if isInteger(args[0]) {
+			return args[0]
 		}
 		return round(ev.real(args[0]))
 	}
@@ -104,10 +109,7 @@ func (ev *evaluator) clamp(a []any) any {
 func (ev *evaluator) abs(args []any) any {
 	x := args[0]
 
-	if x == int64(math.MinInt64) {
-		ev.fail("absolute value overflow")
-	}
-	if ev.real(x) < 0 {
+	if ev.compare(int64(0), x) > 0 {
 		return ev.calc("-", int64(0), x)
 	}
 	return x
@@ -137,23 +139,24 @@ func (ev *evaluator) sum(args []any) any {
 	return ev.add(xs, false)
 }
 
-// Keep the running total unboxed. Promote only at the first float so
-// integer additions before it retain their precision and wraparound.
+// Keep ordinary sums unboxed until the first overflow or non-int64 value.
 func (ev *evaluator) add(xs []any, arguments bool) any {
 	var total int64
 	for i, x := range xs {
 		if n, ok := x.(int64); ok {
-			ev.tick(1)
-			total += n
-			continue
+			if z, ok := addSmall(total, n); ok {
+				ev.tick(1)
+				total = z
+				continue
+			}
 		}
-		result := float64(total)
+		var result any = total
 		for j, y := range xs[i:] {
 			if arguments && !numeric(y) {
 				ev.badArgument(i+j+1, "number", y)
 			}
 			ev.tick(1)
-			result = ev.finite(result + ev.real(y))
+			result = ev.calc("+", result, y)
 		}
 		return result
 	}

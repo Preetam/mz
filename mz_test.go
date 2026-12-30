@@ -269,7 +269,7 @@ func TestParseErrors(t *testing.T) {
 		{"[1", 3, true},
 		{"[α )", 4, false},
 		{"  \"abc", 3, true},
-		{"9223372036854775808", 1, false},
+		{strings.Repeat("9", 1235), 1, false},
 		{"1e9999", 1, false},
 	} {
 		t.Run(tc.src, func(t *testing.T) {

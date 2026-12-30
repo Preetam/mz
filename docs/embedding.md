@@ -65,7 +65,8 @@ is checked by `go test ./...`.
   Use `rt.Format(ctx, value)` for CLI-style display. JSON encoding excludes functions, handles and errors.
 * Lists and maps are deep-copied at the host boundary. Handlers can return
   nested slices, arrays, string-keyed maps, ordinary numeric types and
-  json.Number. Integers must fit int64. Functions cannot be imported from Go.
+  json.Number. Integers outside int64 use `*big.Int` (up to 4096 bits), copied
+  in both directions. Functions cannot be imported from Go.
 * `Result.Output` contains text from `print`, including output before an error.
   Errors carry a one-based line and column. Use `errors.As` with `*mz.Error`
   and `errors.Is` for wrapped cancellation or handler errors.

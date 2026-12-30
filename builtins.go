@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"slices"
 	"strings"
 )
@@ -50,7 +51,7 @@ func typeName(x any) string {
 		return "nil"
 	case bool:
 		return "boolean"
-	case int64:
+	case int64, *big.Int:
 		return "integer"
 	case float64:
 		return "float"

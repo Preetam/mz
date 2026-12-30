@@ -43,6 +43,9 @@ func (ev *evaluator) object(v any) map[string]any {
 }
 
 func (ev *evaluator) integer(v any) int64 {
+	if _, large := v.(*big.Int); large {
+		ev.fail("expected integer fitting int64")
+	}
 	x, ok := v.(int64)
 	if !ok {
 		ev.fail("expected integer, got %s", typeName(v))
@@ -95,6 +98,9 @@ func (ev *evaluator) render(v any, raw bool) string {
 	encode = func(v any, d int) {
 		ev.checkDepth(d)
 		switch x := v.(type) {
+		case *big.Int:
+			ev.tick(len(x.Bits()))
+			put(x.String())
 		case []any:
 			put("[")
 			for i, y := range x {
@@ -147,13 +153,31 @@ func (ev *evaluator) render(v any, raw bool) string {
 
 // Parse integer tokens first. Falling back to a float on integer overflow
 // would silently round large IDs during a JSON round trip.
-func parseNumber(s string) (any, error) {
+func (b *budget) parseNumber(s string) (any, error) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err == nil {
 		return n, nil
 	}
 	if errors.Is(err, strconv.ErrRange) && !strings.ContainsAny(s, ".eE") {
-		return nil, errors.New("integer out of range")
+		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(s, "-"), "+"), "0")
+		// 4096 bits need at most 1234 decimal digits. Bound text before SetString.
+		if len(digits) > 1234 {
+			return nil, limitError("integer size limit exceeded")
+		}
+		if err := b.charge(len(digits)); err != nil {
+			return nil, err
+		}
+		z, ok := new(big.Int).SetString(digits, 10)
+		if !ok {
+			return nil, strconv.ErrSyntax
+		}
+		if z.BitLen() > maxIntegerBits {
+			return nil, limitError("integer size limit exceeded")
+		}
+		if s[0] == '-' {
+			z.Neg(z)
+		}
+		return compact(z), nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if errors.Is(err, strconv.ErrRange) {
@@ -176,7 +200,7 @@ func (ev *evaluator) number(v any) any {
 	if !ok {
 		ev.fail("expected number")
 	}
-	n, err := parseNumber(strings.TrimSpace(ev.str(s)))
+	n, err := ev.parseNumber(strings.TrimSpace(ev.str(s)))
 	if errors.Is(err, strconv.ErrSyntax) {
 		ev.fail("expected number")
 	}
@@ -190,6 +214,10 @@ func (ev *evaluator) real(v any) float64 {
 	switch x := v.(type) {
 	case float64:
 		return x
+	case *big.Int:
+		ev.tick(len(x.Bits()))
+		f, _ := x.Float64()
+		return ev.finite(f)
 	case int64:
 		return float64(x)
 	}
@@ -199,7 +227,7 @@ func (ev *evaluator) real(v any) float64 {
 
 func numeric(v any) bool {
 	switch v.(type) {
-	case int64, float64:
+	case int64, *big.Int, float64:
 		return true
 	}
 	return false
@@ -209,6 +237,15 @@ func (ev *evaluator) compare(a, b any) int {
 	ev.tick(1)
 	if s, ok := a.(string); ok {
 		return strings.Compare(ev.str(s), ev.text(b))
+	}
+	if x, ok := a.(*big.Int); ok {
+		if isInteger(b) {
+			return ev.operand(x).Cmp(ev.operand(b))
+		}
+		return new(big.Float).SetInt(ev.operand(x)).Cmp(big.NewFloat(ev.real(b)))
+	}
+	if _, ok := b.(*big.Int); ok && numeric(a) {
+		return -ev.compare(b, a)
 	}
 	if x, ok := a.(int64); ok {
 		if y, ok := b.(int64); ok {
@@ -271,18 +308,13 @@ func (ev *evaluator) equal(a, b any, d int) bool {
 }
 
 func (ev *evaluator) calc(op string, a, b any) any {
-	x, i := a.(int64)
-	y, j := b.(int64)
-	if i && j {
-		switch op {
-		case "-":
-			return x - y
-		case "*":
-			return x * y
-		}
+	if op != "/" && isInteger(a) && isInteger(b) {
+		return ev.integerOp(op, a, b)
 	}
 	u, v := ev.real(a), ev.real(b)
 	switch op {
+	case "+":
+		return ev.finite(u + v)
 	case "-":
 		return ev.finite(u - v)
 	case "*":

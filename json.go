@@ -55,7 +55,7 @@ func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
 		token()
 		return obj
 	}
-	// Token returns only JSON scalars here. UseNumber preserves int64 precision.
+	// Token returns only JSON scalars here. UseNumber preserves integer precision.
 	if n, ok := first.(json.Number); ok {
 		return ev.number(string(n))
 	}

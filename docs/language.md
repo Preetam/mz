@@ -21,8 +21,8 @@ An unmatched opening delimiter or unfinished string at EOF permits more
 input at the REPL. A mismatched closer is an immediate error.
 
 Atoms are scanned to the next separator, delimiter, quote or comment.
-`nil`, `true` and `false` are literals. Signed decimal integer tokens must fit
-int64. Other numbers use Go's finite float64 syntax, including decimal
+`nil`, `true` and `false` are literals. Signed decimal integers have a
+maximum magnitude of 4096 bits. Other numbers use Go's finite float64 syntax, including decimal
 exponents. Other tokens denote symbols. Binding names match
 `[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*`, excluding literals,
 numeric tokens and special forms. Names are case sensitive.
@@ -82,16 +82,16 @@ All calls consume steps, including tail calls.
 ## Numbers and equality
 
 Arithmetic folds left to right. `(+)` is 0, `(*)` is 1 and unary `-` negates.
-Integer addition, subtraction and multiplication wrap modulo 2^64 into
-signed int64. The first floating operand promotes the running calculation
+Integer operations promote from int64 to exact large integers on overflow.
+Results over 4096 bits fail with a limit error. JSON preserves integer tokens. The first floating operand promotes the running calculation
 to float64. `/` always uses float64. Non-finite results and division by zero
-fail. `abs` fails for the minimum int64.
+fail.
 
 `div` and `%` require integers. The quotient truncates toward zero. A nonzero
-remainder has the dividend's sign. Minimum int64 divided by -1 wraps to
-minimum int64 with remainder zero. For example, `(div -7 2)` returns -3
+remainder has the dividend's sign. The quotient of minimum int64 and -1 is 2^63. For example, `(div -7 2)` returns -3
 and `(% -7 2)` returns -1.
 
+Bit operations, indexes and range arguments require signed int64 inputs.
 `bits.and`, `bits.or`, `bits.xor` and `bits.not` operate on the 64-bit
 two's-complement representation. `bits.shift-left` discards high bits and
 `bits.shift-right` extends the sign. Counts must be nonnegative integers. Counts

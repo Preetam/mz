@@ -249,10 +249,10 @@ nil true false 42 3.14 "hello"
   `math.sqrt` means `(get math "sqrt")`. Host registration constructs ordinary
   namespace maps. A lexical binding shadows an entire namespace. Use `get`
   for literal keys containing dots. Binding names cannot contain dots.
-* Integer arithmetic uses Go int64 wraparound. Mixed arithmetic and division
+* Integer arithmetic is exact up to 4096 bits. Mixed arithmetic and division
   use float64. Integer `div` truncates toward zero and `%` retains the dividend’s sign. Zero divisors and non-finite numbers
   fail. Equality compares nested data by value and functions by identity.
-  JSON integer tokens retain int64 precision. Integral floats may serialize
+  JSON integer tokens retain full precision. Integral floats may serialize
   as integers.
 
 ## Function discovery

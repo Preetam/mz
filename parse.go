@@ -148,7 +148,7 @@ func (p *parser) read(open expression, depth int) ([]expression, error) {
 				return nil, x.wrap(errors.New("map needs key/value pairs"))
 			}
 		default:
-			x.value, err = parseAtom(x.token, p.limits.MaxString)
+			x.value, err = p.limits.parseAtom(x.token)
 			if err != nil {
 				return nil, x.wrap(err)
 			}
@@ -157,7 +157,7 @@ func (p *parser) read(open expression, depth int) ([]expression, error) {
 	}
 }
 
-func parseAtom(s string, maxString int) (any, error) {
+func (b *budget) parseAtom(s string) (any, error) {
 	switch s {
 	case "nil":
 		return nil, nil
@@ -171,12 +171,12 @@ func parseAtom(s string, maxString int) (any, error) {
 		if err != nil || !utf8.ValidString(v) {
 			return nil, errors.New("invalid string")
 		}
-		if len(v) > maxString {
+		if len(v) > b.MaxString {
 			return nil, limitError("string limit exceeded")
 		}
 		return v, nil
 	}
-	n, err := parseNumber(s)
+	n, err := b.parseNumber(s)
 	if errors.Is(err, strconv.ErrSyntax) {
 		return symbol(s), nil
 	}
