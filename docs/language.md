@@ -81,6 +81,12 @@ All calls consume steps, including tail calls.
 
 ## Numbers and equality
 
+Arithmetic operators are ordinary function bindings. Mazaa resolves the
+name in lexical scope before evaluating arguments. Rebinding an operator
+replaces the function for every call in that scope, regardless of argument
+types. For example, `(let ((+ *)) (+ 3 4))` returns 12. Outside the
+`let`, `(+ 3 4)` still returns 7.
+
 Arithmetic folds left to right. `(+)` is 0, `(*)` is 1 and unary `-` negates.
 Integer operations promote from int64 to exact large integers on overflow.
 Results over 4096 bits fail with a limit error. JSON preserves integer tokens. The first floating operand promotes the running calculation
