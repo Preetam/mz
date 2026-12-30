@@ -91,7 +91,7 @@ func TestInterpreterPanicIsVisible(t *testing.T) {
 	s := New(Config{}).NewSession()
 	defer s.Close()
 	// Simulate a broken internal function, distinct from a registered callback.
-	s.root.vars["broken"] = &function{call: func(*machine, []any) any { panic("internal bug") }}
+	s.root.values["broken"] = &procedure{call: func(*evaluator, []any) any { panic("internal bug") }}
 	defer func() {
 		if got := recover(); got != "internal bug" {
 			t.Fatalf("unexpected panic value %v", got)

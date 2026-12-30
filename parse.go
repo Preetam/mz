@@ -27,32 +27,32 @@ func (p position) wrap(err error) *Error {
 
 type symbol string
 
-type expr struct {
+type expression struct {
 	position
 	token    string
-	children []expr
+	children []expression
 	value    any
 }
 
 type parser struct {
 	source string
 	cursor position
-	limits *machine
+	limits *evaluator
 }
 
 // Parse the whole submission before running it. The REPL can retry incomplete
 // input without repeating effects from earlier expressions.
-func (m *machine) parse(src string) ([]expr, error) {
-	if err := m.ctx.Err(); err != nil {
-		return nil, m.pos.wrap(err)
+func (ev *evaluator) parse(src string) ([]expression, error) {
+	if err := ev.ctx.Err(); err != nil {
+		return nil, ev.pos.wrap(err)
 	}
-	if len(src) > m.MaxSource {
-		return nil, m.pos.wrap(errors.New("source limit exceeded"))
+	if len(src) > ev.MaxSource {
+		return nil, ev.pos.wrap(errors.New("source limit exceeded"))
 	}
 	if !utf8.ValidString(src) {
-		return nil, m.pos.wrap(errors.New("invalid UTF-8 source"))
+		return nil, ev.pos.wrap(errors.New("invalid UTF-8 source"))
 	}
-	p := parser{source: src, cursor: m.pos, limits: m}
+	p := parser{source: src, cursor: ev.pos, limits: ev}
 	return p.read("", 0)
 }
 
@@ -84,9 +84,9 @@ func (p *parser) skipSpace() {
 }
 
 // An empty token marks the end of the submission.
-func (p *parser) next() (expr, error) {
+func (p *parser) next() (expression, error) {
 	p.skipSpace()
-	x := expr{position: p.cursor}
+	x := expression{position: p.cursor}
 	if p.source == "" {
 		return x, nil
 	}
@@ -98,7 +98,7 @@ func (p *parser) next() (expr, error) {
 			if p.source == "" {
 				err := x.wrap(errors.New("unclosed string"))
 				err.Incomplete = true
-				return expr{}, err
+				return expression{}, err
 			}
 			c := p.advance()
 			if c == '"' {
@@ -119,8 +119,8 @@ func (p *parser) next() (expr, error) {
 
 var closing = map[string]string{"(": ")", "[": "]", "{": "}"}
 
-func (p *parser) read(end string, depth int) ([]expr, error) {
-	var body []expr
+func (p *parser) read(end string, depth int) ([]expression, error) {
+	var body []expression
 	for {
 		x, err := p.next()
 		if err != nil {

@@ -287,7 +287,7 @@ func TestParseErrors(t *testing.T) {
 		{"1e9999", 1, false},
 	} {
 		t.Run(tc.src, func(t *testing.T) {
-			_, err := rt.newMachine(context.Background()).parse(tc.src)
+			_, err := rt.newEvaluator(context.Background()).parse(tc.src)
 			var loc *Error
 			if !errors.As(err, &loc) || loc.Column != tc.column || loc.Incomplete != tc.incomplete {
 				t.Fatalf("got %v, want column %d, incomplete %t", err, tc.column, tc.incomplete)

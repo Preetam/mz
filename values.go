@@ -11,82 +11,82 @@ import (
 	"strings"
 )
 
-func (m *machine) text(v any) string {
+func (ev *evaluator) text(v any) string {
 	s, ok := v.(string)
 	if !ok {
-		m.fail("expected string, got %T", v)
+		ev.fail("expected string, got %T", v)
 	}
-	return m.str(s)
+	return ev.str(s)
 }
 
-func (m *machine) list(v any) []any {
+func (ev *evaluator) list(v any) []any {
 	x, ok := v.([]any)
 	if !ok {
-		m.fail("expected list, got %T", v)
+		ev.fail("expected list, got %T", v)
 	}
 	return x
 }
 
-func (m *machine) object(v any) map[string]any {
+func (ev *evaluator) object(v any) map[string]any {
 	x, ok := v.(map[string]any)
 	if !ok {
-		m.fail("expected map, got %T", v)
+		ev.fail("expected map, got %T", v)
 	}
 	return x
 }
 
-func (m *machine) integer(v any) int64 {
+func (ev *evaluator) integer(v any) int64 {
 	x, ok := v.(int64)
 	if !ok {
-		m.fail("expected integer, got %T", v)
+		ev.fail("expected integer, got %T", v)
 	}
 	return x
 }
 
-func (m *machine) checkDepth(d int) {
-	m.tick(1)
-	if d > m.MaxDepth {
-		m.fail("value depth limit exceeded")
+func (ev *evaluator) checkDepth(d int) {
+	ev.tick(1)
+	if d > ev.MaxDepth {
+		ev.fail("value depth limit exceeded")
 	}
 }
 
 // Use one ordering for discovery, collection traversal and serialization.
 // Charge for comparisons as well as entries because keys may be long.
-func sortedKeys[V any](m *machine, o map[string]V) []string {
-	m.size(len(o))
+func sortedKeys[V any](ev *evaluator, o map[string]V) []string {
+	ev.size(len(o))
 	ks := make([]string, 0, len(o))
 	for k := range o {
 		ks = append(ks, k)
 	}
-	slices.SortFunc(ks, func(a, b string) int { return m.compare(a, b) })
+	slices.SortFunc(ks, func(a, b string) int { return ev.compare(a, b) })
 	return ks
 }
 
-func (m *machine) write(b *strings.Builder, s string) {
-	if len(s) > m.MaxString-b.Len() {
-		m.fail("string limit exceeded")
+func (ev *evaluator) write(b *strings.Builder, s string) {
+	if len(s) > ev.MaxString-b.Len() {
+		ev.fail("string limit exceeded")
 	}
-	m.tick(1 + len(s)/16)
+	ev.tick(1 + len(s)/16)
 	b.WriteString(s)
 }
 
 // Stream into a bounded builder so shared subtrees cannot explode during marshaling.
-func (m *machine) render(v any, raw bool) string {
+func (ev *evaluator) render(v any, raw bool) string {
 	if raw {
 		switch x := v.(type) {
 		case string:
-			return m.str(x)
+			return ev.str(x)
 		case nil:
 			return "nil"
-		case *function:
+		case *procedure:
 			return x.String()
 		}
 	}
 	var b strings.Builder
-	put := func(s string) { m.write(&b, s) }
+	put := func(s string) { ev.write(&b, s) }
 	var encode func(any, int)
 	encode = func(v any, d int) {
-		m.checkDepth(d)
+		ev.checkDepth(d)
 		switch x := v.(type) {
 		case []any:
 			put("[")
@@ -99,7 +99,7 @@ func (m *machine) render(v any, raw bool) string {
 			put("]")
 		case map[string]any:
 			put("{")
-			for i, k := range sortedKeys(m, x) {
+			for i, k := range sortedKeys(ev, x) {
 				if i > 0 {
 					put(",")
 				}
@@ -108,18 +108,18 @@ func (m *machine) render(v any, raw bool) string {
 				encode(x[k], d+1)
 			}
 			put("}")
-		case *function:
+		case *procedure:
 			if !raw {
-				m.fail("cannot encode function as JSON")
+				ev.fail("cannot encode function as JSON")
 			}
 			put(x.String())
 		default:
 			if s, ok := x.(string); ok {
-				m.str(s)
+				ev.str(s)
 			}
 			data, err := json.Marshal(v)
 			if err != nil {
-				m.raise(err)
+				ev.raise(err)
 			}
 			put(string(data))
 		}
@@ -151,32 +151,32 @@ func parseNumber(s string) (any, error) {
 	return f, nil
 }
 
-func (m *machine) number(v any) any {
+func (ev *evaluator) number(v any) any {
 	if numeric(v) {
 		return v
 	}
 	s, ok := v.(string)
 	if !ok {
-		m.fail("expected number")
+		ev.fail("expected number")
 	}
-	n, err := parseNumber(strings.TrimSpace(m.str(s)))
+	n, err := parseNumber(strings.TrimSpace(ev.str(s)))
 	if errors.Is(err, strconv.ErrSyntax) {
-		m.fail("expected number")
+		ev.fail("expected number")
 	}
 	if err != nil {
-		m.raise(err)
+		ev.raise(err)
 	}
 	return n
 }
 
-func (m *machine) real(v any) float64 {
+func (ev *evaluator) real(v any) float64 {
 	switch x := v.(type) {
 	case float64:
 		return x
 	case int64:
 		return float64(x)
 	}
-	m.fail("expected number, got %T", v)
+	ev.fail("expected number, got %T", v)
 	return 0
 }
 
@@ -188,10 +188,10 @@ func numeric(v any) bool {
 	return false
 }
 
-func (m *machine) compare(a, b any) int {
-	m.tick(1)
+func (ev *evaluator) compare(a, b any) int {
+	ev.tick(1)
 	if s, ok := a.(string); ok {
-		return strings.Compare(m.str(s), m.text(b))
+		return strings.Compare(ev.str(s), ev.text(b))
 	}
 	if x, ok := a.(int64); ok {
 		if y, ok := b.(int64); ok {
@@ -203,12 +203,12 @@ func (m *machine) compare(a, b any) int {
 			}
 			return 0
 		}
-		return new(big.Float).SetInt64(x).Cmp(big.NewFloat(m.real(b)))
+		return new(big.Float).SetInt64(x).Cmp(big.NewFloat(ev.real(b)))
 	}
 	if _, ok := b.(int64); ok && numeric(a) {
-		return -m.compare(b, a)
+		return -ev.compare(b, a)
 	}
-	x, y := m.real(a), m.real(b)
+	x, y := ev.real(a), ev.real(b)
 	if x < y {
 		return -1
 	}
@@ -218,10 +218,10 @@ func (m *machine) compare(a, b any) int {
 	return 0
 }
 
-func (m *machine) equal(a, b any, d int) bool {
-	m.checkDepth(d)
+func (ev *evaluator) equal(a, b any, d int) bool {
+	ev.checkDepth(d)
 	if numeric(a) && numeric(b) {
-		return m.compare(a, b) == 0
+		return ev.compare(a, b) == 0
 	}
 	switch x := a.(type) {
 	case []any:
@@ -230,7 +230,7 @@ func (m *machine) equal(a, b any, d int) bool {
 			return false
 		}
 		for i, v := range x {
-			if !m.equal(v, y[i], d+1) {
+			if !ev.equal(v, y[i], d+1) {
 				return false
 			}
 		}
@@ -240,20 +240,20 @@ func (m *machine) equal(a, b any, d int) bool {
 		if !ok || len(x) != len(y) {
 			return false
 		}
-		for _, k := range sortedKeys(m, x) {
+		for _, k := range sortedKeys(ev, x) {
 			v, ok := y[k]
-			if !ok || !m.equal(x[k], v, d+1) {
+			if !ok || !ev.equal(x[k], v, d+1) {
 				return false
 			}
 		}
 		return true
 	case string:
-		m.str(x)
+		ev.str(x)
 	}
 	return a == b
 }
 
-func (m *machine) calc(op string, a, b any) any {
+func (ev *evaluator) calc(op string, a, b any) any {
 	x, i := a.(int64)
 	y, j := b.(int64)
 	if i && j {
@@ -266,36 +266,36 @@ func (m *machine) calc(op string, a, b any) any {
 			return x * y
 		case "%":
 			if y == 0 {
-				m.fail("division by zero")
+				ev.fail("division by zero")
 			}
 			return x % y
 		}
 	}
-	u, v := m.real(a), m.real(b)
+	u, v := ev.real(a), ev.real(b)
 	switch op {
 	case "+":
-		return m.finite(u + v)
+		return ev.finite(u + v)
 	case "-":
-		return m.finite(u - v)
+		return ev.finite(u - v)
 	case "*":
-		return m.finite(u * v)
+		return ev.finite(u * v)
 	case "/":
 		if v == 0 {
-			m.fail("division by zero")
+			ev.fail("division by zero")
 		}
-		return m.finite(u / v)
+		return ev.finite(u / v)
 	}
-	m.fail("expected integers for %%")
+	ev.fail("expected integers for %%")
 	return nil
 }
 
 // Read JSON incrementally to apply the same bounds as language literals.
-func (m *machine) decode(dec *json.Decoder, depth int) any {
-	m.checkDepth(depth)
+func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
+	ev.checkDepth(depth)
 	token := func() json.Token {
 		v, err := dec.Token()
 		if err != nil {
-			m.fail("JSON at byte %d: %v", dec.InputOffset(), err)
+			ev.fail("JSON at byte %d: %v", dec.InputOffset(), err)
 		}
 		return v
 	}
@@ -304,31 +304,31 @@ func (m *machine) decode(dec *json.Decoder, depth int) any {
 	case json.Delim('['):
 		xs := []any{}
 		for dec.More() {
-			if len(xs) >= m.MaxCollection {
-				m.fail("collection limit exceeded")
+			if len(xs) >= ev.MaxCollection {
+				ev.fail("collection limit exceeded")
 			}
-			xs = append(xs, m.decode(dec, depth+1))
+			xs = append(xs, ev.decode(dec, depth+1))
 		}
 		token()
 		return xs
 	case json.Delim('{'):
 		obj := map[string]any{}
 		for dec.More() {
-			key := m.text(token())
-			if _, exists := obj[key]; !exists && len(obj) >= m.MaxCollection {
-				m.fail("collection limit exceeded")
+			key := ev.text(token())
+			if _, exists := obj[key]; !exists && len(obj) >= ev.MaxCollection {
+				ev.fail("collection limit exceeded")
 			}
-			obj[key] = m.decode(dec, depth+1)
+			obj[key] = ev.decode(dec, depth+1)
 		}
 		token()
 		return obj
 	}
 	// Token returns only JSON scalars here. UseNumber preserves int64 precision.
 	if n, ok := first.(json.Number); ok {
-		return m.number(string(n))
+		return ev.number(string(n))
 	}
 	if str, ok := first.(string); ok {
-		return m.str(str)
+		return ev.str(str)
 	}
 	return first
 }
