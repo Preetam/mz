@@ -37,7 +37,7 @@ type expression struct {
 type parser struct {
 	source string
 	cursor position
-	limits *evaluator
+	limits *budget
 }
 
 // Parse the whole submission before running it. The REPL can retry incomplete
@@ -52,7 +52,7 @@ func (ev *evaluator) parse(src string) ([]expression, error) {
 	if !utf8.ValidString(src) {
 		return nil, ev.pos.wrap(errors.New("invalid UTF-8 source"))
 	}
-	p := parser{source: src, cursor: ev.pos, limits: ev}
+	p := parser{source: src, cursor: ev.pos, limits: &ev.budget}
 	return p.read("", 0)
 }
 

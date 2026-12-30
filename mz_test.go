@@ -79,7 +79,7 @@ func TestSession(t *testing.T) {
 		t.Fatal("leaked x")
 	}
 	s.Close()
-	if _, err := s.Eval(ctx, "1"); err == nil {
+	if _, err := s.Eval(ctx, "1"); !errors.Is(err, ErrSessionClosed) {
 		t.Fatal("closed")
 	}
 }
@@ -87,7 +87,7 @@ func TestSession(t *testing.T) {
 func TestRegister(t *testing.T) {
 	rt := New(Config{})
 	s := rt.NewSession()
-	f := Function{"Double", "(example.double xs)", func(c context.Context, a []any) (any, error) {
+	f := func(c context.Context, a []any) (any, error) {
 		if c != ctx || len(a) != 1 {
 			return nil, errors.New("bad arguments")
 		}
@@ -95,11 +95,11 @@ func TestRegister(t *testing.T) {
 		v := xs[0].(int64)
 		xs[0] = nil
 		return map[string][]int{"result": {int(v * 2)}}, nil
-	}}
-	if err := rt.Register("example.double", f); err != nil {
+	}
+	if err := rt.Register("example.double xs", "Double", f); err != nil {
 		t.Fatal(err)
 	}
-	if rt.Register("example.double", f) == nil {
+	if rt.Register("example.double xs", "Double", f) == nil {
 		t.Fatal("duplicate registration")
 	}
 	check(t, s, `(define xs [4]) [(example.double xs) xs (get (help "example.double") "description")]`, `[{"result":[8]},[4],"Double"]`)
@@ -190,11 +190,11 @@ func TestCancellationDuringMap(t *testing.T) {
 	defer cancel()
 	rt := New(Config{})
 	calls := 0
-	err := rt.Register("stop", Function{"Cancel", "(stop x)", func(context.Context, []any) (any, error) {
+	err := rt.Register("stop x", "Cancel", func(context.Context, []any) (any, error) {
 		calls++
 		cancel()
 		return nil, nil
-	}})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,12 +246,12 @@ func TestTailCallLimits(t *testing.T) {
 	}
 	c, cancel := context.WithCancel(ctx)
 	defer cancel()
-	err = rt.Register("watch", Function{"Cancel at 100", "(watch n)", func(_ context.Context, a []any) (any, error) {
+	err = rt.Register("watch n", "Cancel at 100", func(_ context.Context, a []any) (any, error) {
 		if a[0] == int64(100) {
 			cancel()
 		}
 		return nil, nil
-	}})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

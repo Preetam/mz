@@ -17,7 +17,14 @@ func newEnvironment(outer *environment) *environment {
 	return &environment{outer: outer, values: make(map[string]any)}
 }
 
-var forms = map[string]bool{"if": true, "define": true, "lambda": true, "let": true, "do": true, "and": true, "or": true, "->": true}
+func isSpecialForm(name string) bool {
+	switch name {
+	case "if", "define", "lambda", "let", "do", "and", "or", "->":
+		return true
+	}
+	return false
+}
+
 var identifier = regexp.MustCompile(`^[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*$`)
 
 func validPath(name string) bool {
@@ -30,9 +37,9 @@ func validPath(name string) bool {
 	return true
 }
 
-func (ev *evaluator) name(exp expression) string {
+func (ev *evaluator) bindingName(exp expression) string {
 	ev.tick(len(exp.token) / 16)
-	if strings.Contains(exp.token, ".") || !validPath(exp.token) || forms[exp.token] {
+	if strings.Contains(exp.token, ".") || !validPath(exp.token) || isSpecialForm(exp.token) {
 		ev.fail("invalid binding %q", exp.token)
 	}
 	return exp.token
@@ -80,7 +87,11 @@ type tailCall struct {
 // Use eval whenever the caller still has work to do with the result.
 // Only tail positions can pass an unevaluated call back to the current loop.
 func (ev *evaluator) eval(exp expression, env *environment) any {
-	return ev.resolve(ev.tailEval(exp, env))
+	result := ev.tailEval(exp, env)
+	if call, ok := result.(tailCall); ok {
+		return ev.runCall(call)
+	}
+	return result
 }
 
 func (ev *evaluator) tailSequence(expressions []expression, env *environment) any {
@@ -100,31 +111,31 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	}
 	defer func() { ev.pos = old; ev.depth-- }()
 	ev.tick(1)
-	a := exp.children
+	children := exp.children
 	switch exp.token {
 	case "(":
-		if len(a) == 0 {
+		if len(children) == 0 {
 			ev.fail("empty call")
 		}
-		if forms[a[0].token] {
-			return ev.special(a[0].token, a[1:], env)
+		if isSpecialForm(children[0].token) {
+			return ev.special(children[0].token, children[1:], env)
 		}
-		return ev.apply(a, env, nil)
+		return ev.prepareCall(children, env)
 	case "[":
-		ev.size(len(a))
-		vs := make([]any, len(a))
-		for i, y := range a {
-			vs[i] = ev.eval(y, env)
+		ev.size(len(children))
+		list := make([]any, len(children))
+		for i, y := range children {
+			list[i] = ev.eval(y, env)
 		}
-		return vs
+		return list
 	case "{":
-		ev.size(len(a) / 2)
-		o := map[string]any{}
-		for i := 0; i < len(a); i += 2 {
-			k := ev.text(ev.eval(a[i], env))
-			o[k] = ev.eval(a[i+1], env)
+		ev.size(len(children) / 2)
+		object := make(map[string]any, len(children)/2)
+		for i := 0; i < len(children); i += 2 {
+			k := ev.text(ev.eval(children[i], env))
+			object[k] = ev.eval(children[i+1], env)
 		}
-		return o
+		return object
 	}
 	v := exp.value
 	if s, ok := v.(symbol); ok {
@@ -133,20 +144,18 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	return v
 }
 
-func (ev *evaluator) apply(a []expression, env *environment, args []any) any {
-	f := ev.eval(a[0], env)
-	ev.size(len(args) + len(a) - 1)
-	for _, exp := range a[1:] {
-		args = append(args, ev.eval(exp, env))
+// Evaluate arguments left to right. Pipeline stages supply the first
+// argument as an already computed value, which may itself be nil.
+func (ev *evaluator) prepareCall(parts []expression, env *environment, prefix ...any) tailCall {
+	callee := ev.eval(parts[0], env)
+	n := len(prefix) + len(parts) - 1
+	ev.size(n)
+	args := make([]any, len(prefix), n)
+	copy(args, prefix)
+	for _, arg := range parts[1:] {
+		args = append(args, ev.eval(arg, env))
 	}
-	return tailCall{ev.pos, f, args}
-}
-
-func (ev *evaluator) resolve(v any) any {
-	if call, ok := v.(tailCall); ok {
-		return ev.runCall(call)
-	}
-	return v
+	return tailCall{pos: ev.pos, callee: callee, args: args}
 }
 
 // Higher-order built-ins need a completed result for each callback.
@@ -180,69 +189,55 @@ func (ev *evaluator) runCall(call tailCall) any {
 }
 
 func (ev *evaluator) arity(name string, n, lo, hi int) {
-	if n < lo || hi >= 0 && n > hi {
-		ev.fail("wrong argument count for %s (got %d)", name, n)
+	switch {
+	case n >= lo && (hi < 0 || n <= hi):
+		return
+	case hi == lo:
+		ev.fail("%s expects %d arguments, got %d", name, lo, n)
+	case hi < 0:
+		ev.fail("%s expects at least %d arguments, got %d", name, lo, n)
+	default:
+		ev.fail("%s expects %d to %d arguments, got %d", name, lo, hi, n)
 	}
 }
 
-func (ev *evaluator) special(op string, a []expression, env *environment) any {
+func (ev *evaluator) special(op string, args []expression, env *environment) any {
 	switch op {
 	case "do":
-		return ev.tailSequence(a, env)
+		return ev.tailSequence(args, env)
 	case "define":
-		ev.arity(op, len(a), 2, 2)
-		key := ev.name(a[0])
-		v := ev.eval(a[1], env)
+		ev.arity(op, len(args), 2, 2)
+		key := ev.bindingName(args[0])
+		v := ev.eval(args[1], env)
 		env.values[key] = v
 		return v
 	case "lambda":
-		ev.arity(op, len(a), 2, -1)
-		if a[0].token != "(" {
-			ev.fail("expected parameter list")
-		}
-		var names []string
-		seen := map[string]bool{}
-		for _, p := range a[0].children {
-			k := ev.name(p)
-			if seen[k] {
-				ev.fail("duplicate parameter %s", k)
-			}
-			seen[k] = true
-			names = append(names, k)
-		}
-		return &procedure{call: func(ev *evaluator, args []any) any {
-			ev.arity("lambda", len(args), len(names), len(names))
-			local := newEnvironment(env)
-			for i, k := range names {
-				ev.tick(1 + len(k)/16)
-				local.values[k] = args[i]
-			}
-			return ev.tailSequence(a[1:], local)
-		}}
+		ev.arity(op, len(args), 2, -1)
+		return ev.lambda(args[0], args[1:], env)
 	case "let":
-		ev.arity(op, len(a), 2, -1)
-		if a[0].token != "(" {
+		ev.arity(op, len(args), 2, -1)
+		if args[0].token != "(" {
 			ev.fail("expected bindings")
 		}
 		local := newEnvironment(env)
-		for _, b := range a[0].children {
+		for _, b := range args[0].children {
 			if b.token != "(" || len(b.children) != 2 {
 				ev.fail("expected (name value)")
 			}
-			k := ev.name(b.children[0])
+			k := ev.bindingName(b.children[0])
 			local.values[k] = ev.eval(b.children[1], env)
 		}
-		return ev.tailSequence(a[1:], local)
+		return ev.tailSequence(args[1:], local)
 	case "if":
-		ev.arity(op, len(a), 3, 3)
-		if truth(ev.eval(a[0], env)) {
-			return ev.tailEval(a[1], env)
+		ev.arity(op, len(args), 3, 3)
+		if truth(ev.eval(args[0], env)) {
+			return ev.tailEval(args[1], env)
 		}
-		return ev.tailEval(a[2], env)
+		return ev.tailEval(args[2], env)
 	case "and", "or":
 		var v any = op == "and"
-		for i, exp := range a {
-			if i == len(a)-1 {
+		for i, exp := range args {
+			if i == len(args)-1 {
 				return ev.tailEval(exp, env)
 			}
 			v = ev.eval(exp, env)
@@ -252,23 +247,51 @@ func (ev *evaluator) special(op string, a []expression, env *environment) any {
 		}
 		return v
 	case "->":
-		ev.arity(op, len(a), 1, -1)
-		if len(a) == 1 {
-			return ev.tailEval(a[0], env)
+		ev.arity(op, len(args), 1, -1)
+		if len(args) == 1 {
+			return ev.tailEval(args[0], env)
 		}
-		v := ev.eval(a[0], env)
-		for i, exp := range a[1:] {
-			ev.pos = exp.position
-			if exp.token != "(" || len(exp.children) == 0 {
+		value := ev.eval(args[0], env)
+		for i := 1; i < len(args); i++ {
+			stage := args[i]
+			ev.pos = stage.position
+			if stage.token != "(" || len(stage.children) == 0 {
 				ev.fail("expected pipeline call")
 			}
-			v = ev.apply(exp.children, env, []any{v})
-			if i < len(a)-2 {
-				v = ev.resolve(v)
+			call := ev.prepareCall(stage.children, env, value)
+			if i == len(args)-1 {
+				return call
 			}
+			value = ev.runCall(call)
 		}
-		return v
 	}
 	ev.fail("unknown special form %s", op)
 	return nil
+}
+
+// Capture the lexical environment, but always use the evaluator supplied
+// by the caller. A saved closure must not retain a previous Eval's context.
+func (ev *evaluator) lambda(params expression, body []expression, env *environment) *procedure {
+	if params.token != "(" {
+		ev.fail("expected parameter list")
+	}
+	names := make([]string, 0, len(params.children))
+	seen := map[string]bool{}
+	for _, p := range params.children {
+		name := ev.bindingName(p)
+		if seen[name] {
+			ev.fail("duplicate parameter %s", name)
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return &procedure{call: func(ev *evaluator, args []any) any {
+		ev.arity("lambda", len(args), len(names), len(names))
+		local := newEnvironment(env)
+		for i, name := range names {
+			ev.tick(1 + len(name)/16)
+			local.values[name] = args[i]
+		}
+		return ev.tailSequence(body, local)
+	}}
 }

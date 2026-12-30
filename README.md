@@ -43,52 +43,64 @@ straight to `session.Eval`.
 package main
 
 import (
-    "context"
-    "fmt"
-    "log"
+	"context"
+	"errors"
+	"fmt"
+	"log"
 
-    "github.com/Preetam/mz"
+	"github.com/Preetam/mz"
 )
 
+func double(_ context.Context, args []any) (any, error) {
+	if len(args) != 1 {
+		return nil, errors.New("expected one argument")
+	}
+	n, ok := args[0].(int64)
+	if !ok {
+		return nil, errors.New("expected an integer")
+	}
+	return 2 * n, nil
+}
+
 func main() {
-    ctx := context.Background()
-    rt := mz.New(mz.Config{MaxSteps: 100_000})
-    err := rt.Register("example.double", mz.Function{
-        Signature: "(example.double x)",
-        Description: "Double an integer.",
-        Handler: func(ctx context.Context, args []any) (any, error) {
-            if len(args) != 1 {
-                return nil, fmt.Errorf("expected one argument")
-            }
-            n, ok := args[0].(int64)
-            if !ok {
-                return nil, fmt.Errorf("expected integer")
-            }
-            return n * 2, nil
-        },
-    })
-    if err != nil { log.Fatal(err) }
+	ctx := context.Background()
+	rt := mz.New(mz.Config{MaxSteps: 100_000})
+	if err := rt.Register("example.double x", "Double an integer.", double); err != nil {
+		log.Fatal(err)
+	}
 
-    session := rt.NewSession()
-    defer session.Close()
-    if _, err := session.Eval(ctx, "(define x 42)"); err != nil { log.Fatal(err) }
-    result, err := session.Eval(ctx, "(+ x 1)")
-    if err != nil { log.Fatal(err) }
-    fmt.Println(result.Value) // int64(43)
+	session := rt.NewSession()
+	defer session.Close()
+	if _, err := session.Eval(ctx, "(define x 42)"); err != nil {
+		log.Fatal(err)
+	}
+	result, err := session.Eval(ctx, "(+ x 1)")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(result.Value)
 
-    once, err := rt.Eval(ctx, "(example.double 5)")
-    if err != nil { log.Fatal(err) }
-    fmt.Println(once.Value) // int64(10)
+	once, err := rt.Eval(ctx, "(example.double 5)")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(once.Value)
 }
 ```
 
+The example prints `43` and `10`. [The runnable Go example](example_test.go)
+is checked by `go test ./...`.
+
+* `Register` takes a signature without parentheses, a description and an
+  `mz.Handler`. The first word is the name used for lookup. The rest documents
+  the arguments shown by `help`. Handlers validate their own argument count
+  and types, so variadic functions work too.
 * `Result.Value` and handler arguments use nil, bool, int64, float64, string,
   []any and map[string]any. Functions are opaque and display as `<function>`.
   Use `rt.Format(ctx, value)` for CLI-style display. JSON encoding excludes functions.
 * Lists and maps are deep-copied at the host boundary. Handlers can return
   nested slices, arrays, string-keyed maps, ordinary numeric types and
   json.Number. Integers must fit int64. Functions cannot be imported from Go.
-  A handler validates its arguments. Its signature is documentation.
 * `Result.Output` contains text from `print`, including output before an error.
   Errors carry a one-based line and column. Use `errors.As` with `*mz.Error`
   and `errors.Is` for wrapped cancellation or handler errors.
@@ -97,6 +109,7 @@ func main() {
   host state they share. A handler must avoid re-entering its own session.
 * Parsing finishes before evaluation begins. Runtime errors leave completed
   definitions and host effects in place. Close a session to release its bindings.
+  Subsequent calls to `Eval` return `mz.ErrSessionClosed`.
 
 ## Language
 

@@ -82,17 +82,6 @@ var builtins = []builtin{
 	{"unique xs", "Keep first occurrence of each distinct item.", 1, 1, (*evaluator).unique},
 }
 
-func (r *Runtime) installBuiltins() {
-	for _, b := range builtins {
-		name, _, _ := strings.Cut(b.signature, " ")
-		r.funcs[name] = &procedure{
-			desc: b.description,
-			sig:  "(" + b.signature + ")",
-			call: b.call,
-		}
-	}
-}
-
 func (b builtin) call(ev *evaluator, args []any) any {
 	ev.arity(b.signature, len(args), b.minArgs, b.maxArgs)
 	return b.run(ev, args)
@@ -276,7 +265,7 @@ func (ev *evaluator) help(a []any) any {
 		if f == nil {
 			ev.fail("unknown function %s", k)
 		}
-		return map[string]any{"name": k, "signature": f.sig, "description": f.desc}
+		return map[string]any{"name": k, "signature": "(" + f.signature + ")", "description": f.description}
 	}
 	if len(a) > 0 {
 		return info(ev.text(a[0]))

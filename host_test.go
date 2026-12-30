@@ -13,11 +13,12 @@ func TestCatalogSnapshot(t *testing.T) {
 	rt := New(Config{})
 	s := rt.NewSession()
 	defer s.Close()
-	later := Function{Signature: "(later)", Description: "Return 42", Handler: func(context.Context, []any) (any, error) { return 42, nil }}
-	install := Function{Signature: "(install)", Description: "Install later", Handler: func(context.Context, []any) (any, error) {
-		return nil, rt.Register("later", later)
-	}}
-	if err := rt.Register("install", install); err != nil {
+	err := rt.Register("install", "Install later", func(context.Context, []any) (any, error) {
+		return nil, rt.Register("later", "Return 42", func(context.Context, []any) (any, error) {
+			return 42, nil
+		})
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	check(t, s, `(install) (contains (pluck (help) "name") "later")`, "false")
@@ -27,7 +28,7 @@ func TestCatalogSnapshot(t *testing.T) {
 func TestHostValueBoundary(t *testing.T) {
 	rt := New(Config{MaxDepth: 20})
 	var result any
-	err := rt.Register("load", Function{Signature: "(load)", Description: "Read a host value", Handler: func(context.Context, []any) (any, error) { return result, nil }})
+	err := rt.Register("load", "Read a host value", func(context.Context, []any) (any, error) { return result, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +71,8 @@ func TestSortKeyEffects(t *testing.T) {
 
 func TestHandlerPanic(t *testing.T) {
 	rt := New(Config{})
-	err := rt.Register("broken", Function{
-		Signature: "(broken)", Description: "Panic in the host",
-		Handler: func(context.Context, []any) (any, error) { panic("boom") },
+	err := rt.Register("broken", "Panic in the host", func(context.Context, []any) (any, error) {
+		panic("boom")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,4 +98,42 @@ func TestInterpreterPanicIsVisible(t *testing.T) {
 		}
 	}()
 	_, _ = s.Eval(context.Background(), "(broken)")
+}
+
+func TestRegisterSignature(t *testing.T) {
+	rt := New(Config{})
+	identity := func(_ context.Context, args []any) (any, error) {
+		if len(args) != 1 {
+			return nil, errors.New("expected one argument")
+		}
+		return args[0], nil
+	}
+	for _, signature := range []string{"", "(echo x)", "if x", "bad..name x", "json.parse x", "x\ny"} {
+		if err := rt.Register(signature, "Echo", identity); err == nil {
+			t.Errorf("accepted %q", signature)
+		}
+	}
+	if err := rt.Register("example.echo x", "Echo", identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Register("example.echo y", "Duplicate", identity); err == nil {
+		t.Fatal("accepted duplicate name with different parameters")
+	}
+	s := rt.NewSession()
+	defer s.Close()
+	check(t, s, `(get (help "example.echo") "signature")`, "(example.echo x)")
+	check(t, s, `(-> nil (example.echo) (type))`, "nil")
+}
+
+func TestSavedClosureUsesCallingContext(t *testing.T) {
+	rt := New(Config{})
+	s := rt.NewSession()
+	defer s.Close()
+	first, cancel := context.WithCancel(context.Background())
+	_, err := s.Eval(first, `(define add (lambda (x) (+ x 1)))`)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, s, "(add 41)", "42")
 }

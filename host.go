@@ -1,11 +1,28 @@
 package mz
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
 	"unicode/utf8"
 )
+
+// Handler implements a trusted host capability. Arguments are private copies.
+// A handler may run concurrently in different sessions. It must honor ctx,
+// validate its arguments and avoid re-entering the calling session.
+type Handler func(ctx context.Context, args []any) (any, error)
+
+// Recover only around host code. An interpreter bug should fail its tests.
+func (h Handler) call(ctx context.Context, name string, args []any) (value any, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("handler %s panicked: %v", name, v)
+		}
+	}()
+	return h(ctx, args)
+}
 
 func (ev *evaluator) exportValue(v any) any { return ev.convert(v, toHost, 0) }
 func (ev *evaluator) importValue(v any) any { return ev.convert(v, fromHost, 0) }

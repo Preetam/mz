@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"strings"
 	"sync"
 )
@@ -19,14 +18,6 @@ type Config struct {
 	MaxCollection int // Elements per collection.
 	MaxString     int // Bytes per string.
 	MaxSource     int // Bytes per program.
-}
-
-// Function describes a trusted host capability. Handler receives private copies
-// of collection arguments and must validate its arguments and honor cancellation.
-// Different sessions may call it concurrently. It must not re-enter its session.
-type Function struct {
-	Description, Signature string
-	Handler                func(context.Context, []any) (any, error)
 }
 
 // Result contains the final value and captured print output. Output remains
@@ -44,6 +35,9 @@ type Runtime struct {
 	funcs  map[string]*procedure
 }
 
+// ErrSessionClosed is returned by Eval after Close.
+var ErrSessionClosed = errors.New("session closed")
+
 // Session serializes evaluations in one persistent lexical environment.
 // Use separate sessions for independent conversations.
 type Session struct {
@@ -53,8 +47,8 @@ type Session struct {
 }
 
 type procedure struct {
-	desc, sig string
-	call      func(*evaluator, []any) any
+	description, signature string
+	call                   func(*evaluator, []any) any
 }
 
 func (*procedure) String() string { return "<function>" }
@@ -68,59 +62,57 @@ func New(c Config) *Runtime {
 	}
 	defaultTo(&c.MaxSteps, 1_000_000)
 	defaultTo(&c.MaxDepth, 256)
-	defaultTo(&c.MaxOutput, 65536)
-	defaultTo(&c.MaxCollection, 100000)
+	defaultTo(&c.MaxOutput, 64<<10)
+	defaultTo(&c.MaxCollection, 100_000)
 	defaultTo(&c.MaxString, 1<<20)
 	defaultTo(&c.MaxSource, 1<<20)
-	r := &Runtime{config: c, funcs: map[string]*procedure{}}
-	r.installBuiltins()
+	r := &Runtime{config: c, funcs: make(map[string]*procedure, len(builtins))}
+	for _, b := range builtins {
+		name, _, _ := strings.Cut(b.signature, " ")
+		r.funcs[name] = &procedure{description: b.description, signature: b.signature, call: b.call}
+	}
 	return r
 }
 
-// Register exposes a trusted handler. Signatures document usage and are not parsed.
-func (r *Runtime) Register(name string, f Function) error {
+// Register exposes a Go handler to all sessions starting with their next Eval.
+// The first word of signature is the function name, as in "example.double x".
+// The remaining words document arguments for help. The handler validates them.
+func (r *Runtime) Register(signature, description string, handler Handler) error {
+	signature = strings.TrimSpace(signature)
+	name, _, _ := strings.Cut(signature, " ")
+	if !validPath(name) || isSpecialForm(name) || strings.ContainsAny(signature, "()\r\n\t") {
+		return fmt.Errorf("invalid function signature %q", signature)
+	}
+	if handler == nil || strings.TrimSpace(description) == "" {
+		return fmt.Errorf("function %q requires a handler and description", name)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !validPath(name) || forms[name] {
-		return fmt.Errorf("invalid function name %q", name)
-	}
-	if r.funcs[name] != nil {
+	if _, exists := r.funcs[name]; exists {
 		return fmt.Errorf("function %q already registered", name)
 	}
-	if f.Handler == nil || f.Description == "" || f.Signature == "" {
-		return fmt.Errorf("function %q requires a handler, description and signature", name)
-	}
 
-	// Registration is rare. Publish a new map so every running program keeps
-	// a consistent catalog without copying it on each Eval or locking in callbacks.
+	// Publish a new map so evaluations can keep their snapshot without
+	// holding the runtime lock while calling into host code.
 	r.funcs = maps.Clone(r.funcs)
-	r.funcs[name] = &procedure{desc: f.Description, sig: f.Signature, call: f.invoke}
+	r.funcs[name] = &procedure{
+		signature:   signature,
+		description: description,
+		call: func(ev *evaluator, args []any) any {
+			value, err := handler.call(ev.ctx, name, ev.exportValue(args).([]any))
+			if err != nil {
+				ev.raise(err)
+			}
+			return ev.importValue(value)
+		},
+	}
 	return nil
 }
 
-// This is the sole crossing point for native calls. No handler can mutate
-// an argument retained by a closure or inject a closure from another session.
-func (f Function) invoke(ev *evaluator, args []any) any {
-	v, err := f.call(ev.ctx, ev.exportValue(args).([]any))
-	if err != nil {
-		ev.raise(err)
-	}
-	return ev.importValue(v)
-}
-
-// Keep recovery local to the host callback. Conversion and interpreter bugs
-// must remain visible to Go tests and fuzzers.
-func (f Function) call(ctx context.Context, args []any) (value any, err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = fmt.Errorf("handler %s panicked: %v", f.Signature, v)
-		}
-	}()
-	return f.Handler(ctx, args)
-}
-
 // NewSession creates an isolated environment that shares registered functions.
-func (r *Runtime) NewSession() *Session { return &Session{rt: r, root: newEnvironment(nil)} }
+func (r *Runtime) NewSession() *Session {
+	return &Session{rt: r, root: newEnvironment(nil)}
+}
 
 // Close waits for the current evaluation and releases the session's bindings.
 // Repeated calls are safe. Eval returns an error after Close.
@@ -137,97 +129,12 @@ func (r *Runtime) Eval(ctx context.Context, src string) (Result, error) {
 	return s.Eval(ctx, src)
 }
 
-// An evaluator lives for one evaluation. Closures capture environments only,
-// so invoking a saved function always uses the current budget and context.
-type evaluator struct {
-	Config
-	ctx          context.Context
-	pos          position
-	steps, depth int
-	out          strings.Builder
-	funcs        map[string]*procedure
-}
-
-func (r *Runtime) newEvaluator(ctx context.Context) *evaluator {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return &evaluator{
-		Config: r.config,
-		ctx:    ctx,
-		steps:  r.config.MaxSteps,
-		pos:    position{line: 1, col: 1},
-		funcs:  r.funcs,
-	}
-}
-
-// Like encoding/json, recursive evaluation uses a private panic type to
-// unwind through callbacks (including sort comparators) that cannot return
-// errors. Only this type is translated back into an error at the API boundary.
-type evalFailure struct{ err *Error }
-
-func (ev *evaluator) raise(err error) {
-	panic(evalFailure{ev.pos.wrap(err)})
-}
-
-func (ev *evaluator) fail(format string, args ...any) {
-	ev.raise(fmt.Errorf(format, args...))
-}
-
-func recoverEval(err *error) {
-	if v := recover(); v != nil {
-		failure, ok := v.(evalFailure)
-		if !ok {
-			panic(v)
-		}
-		*err = failure.err
-	}
-}
-
-func (ev *evaluator) charge(n int) error {
-	if err := ev.ctx.Err(); err != nil {
-		return err
-	}
-	if n > ev.steps {
-		return errors.New("step limit exceeded")
-	}
-	ev.steps -= n
-	return nil
-}
-
-func (ev *evaluator) tick(n int) {
-	if err := ev.charge(n); err != nil {
-		ev.raise(err)
-	}
-}
-
-func (ev *evaluator) size(n int) {
-	if n > ev.MaxCollection || n < 0 {
-		ev.fail("collection limit exceeded")
-	}
-	ev.tick(n)
-}
-
-func (ev *evaluator) str(s string) string {
-	if len(s) > ev.MaxString {
-		ev.fail("string limit exceeded")
-	}
-	ev.tick(len(s) / 16)
-	return s
-}
-
-func (ev *evaluator) finite(n float64) float64 {
-	if math.IsInf(n, 0) || math.IsNaN(n) {
-		ev.fail("non-finite number")
-	}
-	return n
-}
-
 // Eval executes a program under the session lock. Earlier definitions survive later errors.
 func (s *Session) Eval(ctx context.Context, src string) (res Result, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.root == nil {
-		return res, errors.New("session closed")
+		return res, ErrSessionClosed
 	}
 	ev := s.rt.newEvaluator(ctx)
 	body, err := ev.parse(src)
