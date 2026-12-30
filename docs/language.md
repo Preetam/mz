@@ -132,8 +132,8 @@ returns `"225m"`. The string limit applies to the combined result.
 Clock layouts `15:04` and `15:04:05` use UTC unless given an explicit zone.
 The date layout `2006-01-02` uses the configured location or UTC.
 Parsing and formatting accept [Go layouts](https://pkg.go.dev/time#Layout)
-up to 256 bytes. Prefer numeric offsets because Go can interpret unknown
-abbreviations as zero offset. Formatting treats dates as midnight UTC and
+up to 256 bytes. Prefer numeric offsets. Abbreviations such as PST must match
+the supplied or default zone at that instant. Formatting treats dates as midnight UTC and
 clocks as January 1 of year zero UTC.
 
 ```lisp
@@ -188,7 +188,8 @@ Component limits are 10,000 years, 120,000 months and 3,660,000 days.
 Use UTC or an IANA name such as `Asia/Tokyo`. Empty names and `Local` are invalid.
 The CLI includes fallback zone data. Embedders can add the same fallback
 with `import _ "time/tzdata"` in their main package.
-An explicit zone argument overrides the default. With no default, timestamps
+An explicit zone argument overrides the default for both interpreting local
+timestamps and displaying instants. With no default, timestamps
 need an offset or Z and retain that offset.
 
 `Config.DefaultTimeLocation` sets the location for local timestamps,

@@ -34,8 +34,11 @@ const (
 
 // Parse with UTC explicitly. time.Parse can consult the local timezone
 // when matching offsets, which would depend on the host environment.
-func (ev *evaluator) parseTime(value any) (time.Time, timeKind) {
+func (ev *evaluator) parseTime(value any, zone ...any) (time.Time, timeKind) {
 	if t, ok := value.(time.Time); ok {
+		if len(zone) > 0 {
+			t = t.In(ev.location(zone, nil))
+		}
 		return t, timestamp
 	}
 	s := ev.text(value)
@@ -50,14 +53,18 @@ func (ev *evaluator) parseTime(value any) (time.Time, timeKind) {
 		}
 	}
 	t, err := time.ParseInLocation(layout, s, time.UTC)
+	loc := ev.location(zone, ev.DefaultTimeLocation)
 	if kind == timestamp {
 		if err == nil && validTimestamp(s) {
-			return ev.defaultTime(t), timestamp
+			if loc != nil {
+				t = t.In(loc)
+			}
+			return ev.checkedTime(t), timestamp
 		}
 		if len(s) >= 19 && s[13] == ':' && (len(s) == 19 || s[19] == '.') {
 			wall, err := time.ParseInLocation("2006-01-02T15:04:05", s, time.UTC)
 			if err == nil {
-				return ev.resolveLocal(wall, ev.DefaultTimeLocation), timestamp
+				return ev.resolveLocal(wall, loc), timestamp
 			}
 		}
 		ev.fail("invalid timestamp, expected YYYY-MM-DDTHH:MM:SS with optional UTC offset")
@@ -125,19 +132,18 @@ func (ev *evaluator) location(zone []any, fallback *time.Location) *time.Locatio
 	if name == "" || name == "Local" {
 		ev.fail("expected UTC or an IANA time zone name")
 	}
+	// Reports commonly format every row in one zone. Avoid repeated disk
+	// lookups without retaining an unbounded cache across evaluations.
+	if ev.lastZone != nil && ev.lastZone.String() == name {
+		return ev.lastZone
+	}
+	ev.tick(64)
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		ev.fail("unknown time zone %q", name)
 	}
+	ev.lastZone = loc
 	return loc
-}
-
-func (ev *evaluator) inZone(t time.Time, kind timeKind, zone []any) time.Time {
-	loc := ev.location(zone, t.Location())
-	if kind == timestamp {
-		return t.In(loc)
-	}
-	return t
 }
 
 func (ev *evaluator) instant(value any) time.Time {
@@ -190,7 +196,13 @@ func (ev *evaluator) readTime(a []any) any {
 	if err == nil && !wall.Equal(probe) {
 		return ev.resolveLocal(wall, loc)
 	}
+	// Go fabricates a zero-offset location for unknown abbreviations.
+	// Never let that silently turn a local clock into a UTC instant.
+	abbreviation, _ := wall.Zone()
 	if loc == nil {
+		if abbreviation != "" && abbreviation != "UTC" {
+			ev.fail("unresolved zone %q, supply an IANA zone or numeric offset", abbreviation)
+		}
 		return ev.checkedTime(wall)
 	}
 	// Resolve abbreviations using the requested location's rules.
@@ -198,12 +210,16 @@ func (ev *evaluator) readTime(a []any) any {
 	if err != nil {
 		ev.fail("time does not match layout %q", layout)
 	}
-	return ev.checkedTime(t.In(loc))
+	t = t.In(loc)
+	if actual, _ := t.Zone(); abbreviation != "" && abbreviation != "UTC" && abbreviation != actual {
+		ev.fail("zone %q does not match %s at this time", abbreviation, loc)
+	}
+	return ev.checkedTime(t)
 }
 
 func (ev *evaluator) formatTime(a []any) any {
-	t, k := ev.parseTime(a[0])
-	return ev.str(ev.inZone(t, k, a[2:]).Format(ev.layout(a[1])))
+	t, _ := ev.parseTime(a[0], a[2:]...)
+	return ev.str(t.Format(ev.layout(a[1])))
 }
 
 func (ev *evaluator) duration(a []any) any {
@@ -223,11 +239,11 @@ func (ev *evaluator) formatDuration(a []any) any {
 }
 
 func (ev *evaluator) weekday(a []any) any {
-	t, k := ev.parseTime(a[0])
+	t, k := ev.parseTime(a[0], a[1:]...)
 	if k == clockOnly {
 		ev.fail("weekday requires a date or timestamp")
 	}
-	return ev.str(ev.inZone(t, k, a[1:]).Weekday().String())
+	return ev.str(t.Weekday().String())
 }
 
 func durationUnit(unit time.Duration) func(*evaluator, []any) any {
@@ -237,7 +253,7 @@ func durationUnit(unit time.Duration) func(*evaluator, []any) any {
 }
 
 func (ev *evaluator) addTime(a []any) any {
-	t, k := ev.parseTime(a[0])
+	t, k := ev.parseTime(a[0], a[2:]...)
 	if k == dateOnly {
 		ev.fail("use time.add-date for calendar dates")
 	}
@@ -255,7 +271,7 @@ func (ev *evaluator) addTime(a []any) any {
 		}
 		return ev.str(end.Format(layout))
 	}
-	return ev.checkedTime(ev.inZone(end, timestamp, a[2:]))
+	return ev.checkedTime(end)
 }
 
 func (ev *evaluator) subTime(a []any) any {
@@ -285,7 +301,7 @@ func (ev *evaluator) fromUnix(a []any) any {
 }
 
 func (ev *evaluator) addDate(a []any) any {
-	t, k := ev.parseTime(a[0])
+	t, k := ev.parseTime(a[0], a[4:]...)
 	if k == clockOnly {
 		ev.fail("expected date or timestamp")
 	}
@@ -297,7 +313,7 @@ func (ev *evaluator) addDate(a []any) any {
 		}
 		return int(n)
 	}
-	t = ev.inZone(t, k, a[4:]).AddDate(component(1, 10000), component(2, 120000), component(3, 3660000))
+	t = t.AddDate(component(1, 10000), component(2, 120000), component(3, 3660000))
 	if k == timestamp {
 		return ev.checkedTime(t)
 	}
@@ -310,11 +326,11 @@ func (ev *evaluator) addDate(a []any) any {
 func (ev *evaluator) daysBetween(a []any) any {
 	// Compare date labels at UTC midnight so DST cannot change a day count.
 	day := func(v any) int64 {
-		t, kind := ev.parseTime(v)
+		t, kind := ev.parseTime(v, a[2:]...)
 		if kind == clockOnly {
 			ev.fail("expected date or timestamp")
 		}
-		y, m, d := ev.inZone(t, kind, a[2:]).Date()
+		y, m, d := t.Date()
 		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
 	}
 	start := day(a[0])

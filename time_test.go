@@ -176,3 +176,19 @@ func TestDefaultTimeLocation(t *testing.T) {
 		t.Errorf("missing offset: %v", err)
 	}
 }
+
+func TestExplicitZone(t *testing.T) {
+	s := New(Config{DefaultTimeLocation: time.UTC}).NewSession()
+	defer s.Close()
+	check(t, s, `(time.format "2026-05-12T09:00:00" "15:04 -07:00" "America/Los_Angeles")`, "09:00 -07:00")
+	check(t, s, `(time.parse "2026-02-21 10:00 PST" "2006-01-02 15:04 MST" "America/Los_Angeles")`, "2026-02-21T10:00:00-08:00")
+	for _, src := range []string{
+		`(time.parse "2026-02-21 10:00 PST" "2006-01-02 15:04 MST")`,
+		`(time.parse "2026-07-21 10:00 PST" "2006-01-02 15:04 MST" "America/Los_Angeles")`,
+		`(time.format "2026-03-08T02:30:00" "15:04" "America/Los_Angeles")`,
+	} {
+		if _, err := New(Config{}).Eval(ctx, src); err == nil {
+			t.Errorf("accepted %s", src)
+		}
+	}
+}

@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 // An evaluator lives for one evaluation. Closures capture environments only,
 // so invoking a saved function always uses the current budget and context.
 type evaluator struct {
 	resources *Resources
+	lastZone  *time.Location
 	budget
 	pos                  position
 	callDepth, exprDepth int
