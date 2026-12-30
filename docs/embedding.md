@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 
 	"github.com/Preetam/mz"
 )
@@ -20,11 +21,16 @@ func double(_ context.Context, args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, errors.New("expected one argument")
 	}
-	n, ok := args[0].(int64)
-	if !ok {
+	var n big.Int
+	switch x := args[0].(type) {
+	case int64:
+		n.SetInt64(x)
+	case *big.Int:
+		n.Set(x)
+	default:
 		return nil, errors.New("expected an integer")
 	}
-	return 2 * n, nil
+	return n.Lsh(&n, 1), nil
 }
 
 func main() {
@@ -67,11 +73,11 @@ is checked by `go test ./...`.
   `Config.DefaultTimeLocation` to a host-loaded `*time.Location` to interpret
   local timestamps and display instants there. Leave it nil to preserve
   incoming offsets and require explicit zones for timestamps.
-  Use RFC 3339 representable times. A Go `time.Duration` becomes an
+  Times must fit RFC 3339. A Go `time.Duration` becomes an
   `int64` nanosecond count in Mazaa and in handler arguments.
 * Lists and maps are deep-copied at the host boundary. Handlers can return
   nested slices, arrays, string-keyed maps, ordinary numeric types and
-  json.Number. Integers outside int64 use `*big.Int` (up to 4096 bits), copied
+  `json.Number`. Integers outside int64 use `*big.Int` (up to 4096 bits), copied
   in both directions. Functions cannot be imported from Go.
 * `Result.Output` contains text from `print`, including output before an error.
   Errors carry a one-based line and column. Use `errors.As` with `*mz.Error`

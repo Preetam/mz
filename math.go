@@ -7,17 +7,17 @@ var numberBuiltins = []builtin{
 	{"* numbers...", "Multiply numbers.", 0, -1, arithmetic("*")},
 	{"- x rest...", "Negate x or subtract the remaining numbers.", 1, -1, arithmetic("-")},
 	{"/ x y rest...", "Divide from left to right, returning a float.", 2, -1, arithmetic("/")},
-	{"div x y", "Integer quotient truncated toward zero.", 2, 2, division(false)},
-	{"% x y", "Remainder with the dividend's sign.", 2, 2, division(true)},
+	{"div x y", "Integer quotient truncated toward zero.", 2, 2, division("div")},
+	{"% x y", "Remainder with the dividend's sign.", 2, 2, division("%")},
 
 	{"abs x", "Absolute value.", 1, 1, (*evaluator).abs},
-	{"min xs", "Smallest number or string in a list.", 1, 1, extreme("min")},
-	{"max xs", "Largest number or string in a list.", 1, 1, extreme("max")},
+	{"min xs", "Smallest value in a list of numbers, strings or times.", 1, 1, extreme("min")},
+	{"max xs", "Largest value in a list of numbers, strings or times.", 1, 1, extreme("max")},
 	{"sum xs", "Sum a list of numbers.", 1, 1, (*evaluator).sum},
 
 	{"math.floor x", "Round down to an integer value.", 1, 1, rounding(math.Floor)},
 	{"math.ceil x", "Round up to an integer value.", 1, 1, rounding(math.Ceil)},
-	{"math.round x", "Round to nearest, ties away from zero.", 1, 1, rounding(math.Round)},
+	{"math.round x", "Round to the nearest integer, ties away from zero.", 1, 1, rounding(math.Round)},
 	{"math.sqrt x", "Square root.", 1, 1, (*evaluator).sqrt},
 	{"math.pow x y", "Raise x to the power y.", 2, 2, (*evaluator).pow},
 	{"math.log x", "Natural logarithm.", 1, 1, (*evaluator).log},
@@ -37,11 +37,7 @@ func (ev *evaluator) integerArg(a []any, i int) int64 {
 	return ev.integer(ev.integerOperand(a[i], i))
 }
 
-func division(remainder bool) func(*evaluator, []any) any {
-	op := "div"
-	if remainder {
-		op = "%"
-	}
+func division(op string) func(*evaluator, []any) any {
 	return func(ev *evaluator, a []any) any {
 		x, y := ev.integerOperand(a[0], 0), ev.integerOperand(a[1], 1)
 		if y == int64(0) {

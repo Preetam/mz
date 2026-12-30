@@ -166,6 +166,8 @@ func (ev *evaluator) layout(v any) string {
 	return layout
 }
 
+// A layout without an offset gives different instants in two fixed zones.
+// This lets Go interpret layouts without duplicating its layout grammar.
 var probeLocation = time.FixedZone("", 3600)
 
 func (ev *evaluator) readTime(a []any) any {
@@ -174,29 +176,30 @@ func (ev *evaluator) readTime(a []any) any {
 	}
 	text, layout := ev.text(a[0]), ev.layout(a[1])
 	loc := ev.location(a[2:], ev.DefaultTimeLocation)
-	// A zone-free layout parses to different instants in two fixed
-	// locations. Explicit offsets identify the same instant in both.
 	wall, err := time.ParseInLocation(layout, text, time.UTC)
-	if err == nil {
-		probe, probeErr := time.ParseInLocation(layout, text, probeLocation)
-		if probeErr == nil && !wall.Equal(probe) {
-			if loc == nil && (layout == time.DateOnly || layout == time.TimeOnly || layout == "15:04") {
-				return wall
-			}
-			return ev.resolveLocal(wall, loc)
-		}
+	if err != nil {
+		ev.fail("time does not match layout %q", layout)
+	}
+	// A bare clock has no date for selecting the host's UTC offset.
+	if len(a) == 2 && (layout == time.TimeOnly || layout == "15:04") {
+		return wall
+	}
+	if loc == nil && layout == time.DateOnly {
+		return wall
+	}
+	probe, err := time.ParseInLocation(layout, text, probeLocation)
+	if err == nil && !wall.Equal(probe) {
+		return ev.resolveLocal(wall, loc)
 	}
 	if loc == nil {
-		loc = time.UTC
+		return ev.checkedTime(wall)
 	}
+	// Resolve abbreviations using the requested location's rules.
 	t, err := time.ParseInLocation(layout, text, loc)
 	if err != nil {
 		ev.fail("time does not match layout %q", layout)
 	}
-	if len(a) == 3 {
-		return ev.checkedTime(t.In(loc))
-	}
-	return ev.defaultTime(t)
+	return ev.checkedTime(t.In(loc))
 }
 
 func (ev *evaluator) formatTime(a []any) any {

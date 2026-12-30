@@ -22,8 +22,8 @@ func compact(n *big.Int) any {
 	return n
 }
 
-// Only integer-only operations opt into conversion. Mixed arithmetic
-// still promotes to float. All finite float64 integers fit our bit limit.
+// Convert whole floats only when an operation requires an integer.
+// All finite float64 integers fit our bit limit.
 func exactInteger(v any) any {
 	f, ok := v.(float64)
 	if !ok || math.Trunc(f) != f {

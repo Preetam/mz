@@ -1,6 +1,7 @@
 package mz
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"math"
@@ -165,7 +166,7 @@ func (b *budget) parseNumber(s string) (any, error) {
 		return n, nil
 	}
 	if errors.Is(err, strconv.ErrRange) && !strings.ContainsAny(s, ".eE") {
-		digits := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(s, "-"), "+"), "0")
+		digits := strings.TrimLeft(s, "+-0")
 		// 4096 bits need at most 1234 decimal digits. Bound text before SetString.
 		if len(digits) > 1234 {
 			return nil, limitError("integer size limit exceeded")
@@ -243,47 +244,28 @@ func (ev *evaluator) compare(a, b any) int {
 	ev.tick(1)
 	switch x := a.(type) {
 	case time.Time:
-		y, ok := b.(time.Time)
-		if !ok {
-			ev.fail("cannot compare time with %s", typeName(b))
+		if y, ok := b.(time.Time); ok {
+			return x.Compare(y)
 		}
-		return x.Compare(y)
-	}
-	if s, ok := a.(string); ok {
-		return strings.Compare(ev.str(s), ev.text(b))
-	}
-	if x, ok := a.(*big.Int); ok {
-		if isInteger(b) {
-			return ev.operand(x).Cmp(ev.operand(b))
-		}
-		return new(big.Float).SetInt(ev.operand(x)).Cmp(big.NewFloat(ev.real(b)))
-	}
-	if _, ok := b.(*big.Int); ok && numeric(a) {
-		return -ev.compare(b, a)
-	}
-	if x, ok := a.(int64); ok {
+		ev.fail("cannot compare time with %s", typeName(b))
+	case string:
+		return strings.Compare(ev.str(x), ev.text(b))
+	case int64:
 		if y, ok := b.(int64); ok {
-			if x < y {
-				return -1
-			}
-			if x > y {
-				return 1
-			}
-			return 0
+			return cmp.Compare(x, y)
 		}
-		return new(big.Float).SetInt64(x).Cmp(big.NewFloat(ev.real(b)))
 	}
-	if _, ok := b.(int64); ok && numeric(a) {
+	if isInteger(a) {
+		if isInteger(b) {
+			return ev.operand(a).Cmp(ev.operand(b))
+		}
+		// Converting the integer to float64 could erase differences above 2^53.
+		return new(big.Float).SetInt(ev.operand(a)).Cmp(big.NewFloat(ev.real(b)))
+	}
+	if isInteger(b) && numeric(a) {
 		return -ev.compare(b, a)
 	}
-	x, y := ev.real(a), ev.real(b)
-	if x < y {
-		return -1
-	}
-	if x > y {
-		return 1
-	}
-	return 0
+	return cmp.Compare(ev.real(a), ev.real(b))
 }
 
 func (ev *evaluator) equal(a, b any, d int) bool {

@@ -34,6 +34,7 @@
 (assert (= (let ((+ -)) (+ 3 4)) -1))
 (assert (= (+ 3 4) 12))
 (assert (try (do (+ "a" "b") false) (catch e true)))
+(define + add)
 
 ; Integer arguments accept exact results of floating-point calculations.
 (assert (= (get [1 2 3] (math.floor 1.5)) 2))

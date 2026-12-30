@@ -14,7 +14,7 @@ var listBuiltins = []builtin{
 
 	{"reduce xs f initial", "Fold left using (f accumulator item).", 3, 3, (*evaluator).reduce},
 	{"group-by xs key", "Group by a string field or a function returning a string.", 2, 2, (*evaluator).groupBy},
-	{"sort xs", "Stable ascending order of numbers or strings.", 1, 1, (*evaluator).sorted},
+	{"sort xs", "Sort numbers, strings or times in ascending order. Ties are stable.", 1, 1, (*evaluator).sorted},
 	{"sort-by xs key [order]", "Stable sort by a field name or function. Order is asc (default) or desc.", 2, 3, (*evaluator).sorted},
 	{"map xs f", "Apply f to each element.", 2, 2, (*evaluator).mapList},
 	{"filter xs predicate", "Keep matching elements.", 2, 2, (*evaluator).filter},

@@ -1,4 +1,4 @@
-# Mazaa v0.1 language specification
+# Mazaa v0.2 language specification
 
 The [conformance programs](../tests/) exercise the rules below. Run them
 with `go test -run TestConformance .`. The [catalog](../README.md#function-discovery)
@@ -22,8 +22,8 @@ input at the REPL. A mismatched closer is an immediate error.
 
 Atoms are scanned to the next separator, delimiter, quote or comment.
 `nil`, `true` and `false` are literals. Signed decimal integers have a
-maximum magnitude of 4096 bits. Other numbers use Go's finite float64 syntax, including decimal
-exponents. Other tokens denote symbols. Binding names match
+maximum magnitude of 4096 bits. Other numbers use Go's finite float64
+syntax, including decimal exponents. Other tokens denote symbols. Binding names match
 `[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*`, excluding literals,
 numeric tokens and special forms. Names are case sensitive.
 
@@ -81,26 +81,18 @@ All calls consume steps, including tail calls.
 
 ## Numbers and equality
 
-Arithmetic operators are ordinary function bindings. Mazaa resolves the
-name in lexical scope before evaluating arguments. Rebinding an operator
-replaces the function for every call in that scope, regardless of argument
-types. For example, `(let ((+ *)) (+ 3 4))` returns 12. Outside the
-`let`, `(+ 3 4)` still returns 7.
+Operators are ordinary function bindings. For example, `(let ((+ *)) (+ 3 4))`
+returns 12. Outside the `let`, `(+ 3 4)` still returns 7.
 
 Arithmetic folds left to right. `(+)` is 0, `(*)` is 1 and unary `-` negates.
-Integer operations promote from int64 to exact large integers on overflow.
-Results over 4096 bits fail with a limit error. JSON preserves integer tokens. The first floating operand promotes the running calculation
-to float64. `/` always uses float64. Non-finite results and division by zero
-fail.
+Integer results promote beyond int64 and fail above 4096 bits. The first
+float promotes the running calculation to float64. `/` always returns a
+float. Division by zero and non-finite results fail.
 
-Built-ins requiring integers accept whole floats such as 2.0 within
-the same range. Fractional inputs require explicit rounding.
-`math.floor`, `math.ceil` and `math.round` return integers, with ties
-rounded away from zero by `math.round`.
-
-`div` and `%` require integers. The quotient truncates toward zero. A nonzero
-remainder has the dividend's sign. The quotient of minimum int64 and -1 is 2^63. For example, `(div -7 2)` returns -3
-and `(% -7 2)` returns -1.
+Integer arguments accept whole floats within range. `math.floor`,
+`math.ceil` and `math.round` return integers. `math.round` breaks ties
+away from zero. `div` truncates toward zero and `%` keeps the dividend's
+sign. For example, `(div -7 2)` returns -3 and `(% -7 2)` returns -1.
 
 Bit operations, indexes and range arguments require signed int64 inputs.
 `bits.and`, `bits.or`, `bits.xor` and `bits.not` operate on the 64-bit
@@ -124,110 +116,94 @@ returns `"225m"`. The string limit applies to the combined result.
 
 ## Dates and times
 
-Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps or local timestamps
-when the host supplies a default location, and 24-hour clocks (`HH:MM` or `HH:MM:SS` with optional fractional
-seconds). Times are immutable. Durations are ordinary integer nanoseconds.
-`time.duration` and `time.sub` return integers. `time.add` takes a time
-and a signed int64 count of nanoseconds. `time.parse` and `time.from-unix`
-return times. JSON preserves durations as integers and encodes times as
-RFC 3339 strings. Use `time.parse` to restore an instant after decoding.
+| Input | Example | Meaning |
+| --- | --- | --- |
+| Date | `"2024-02-29"` | Calendar day |
+| Clock | `"19:25"` | Time of day, optionally with seconds and fractions |
+| Timestamp | `"2027-05-12T09:00:00-07:00"` | Instant with a numeric offset or Z |
+| Local timestamp | `"2027-05-12T09:00:00"` | Instant in the host's default location |
 
-### Parse and format
+`time.parse` returns an immutable time. Without a layout it reads timestamps.
+Clock layouts `15:04` and `15:04:05` use UTC unless given an explicit zone.
+The date layout `2006-01-02` uses the configured location or UTC.
+Parsing and formatting accept [Go layouts](https://pkg.go.dev/time#Layout)
+up to 256 bytes. Prefer numeric offsets because Go can interpret unknown
+abbreviations as zero offset. Formatting treats dates as midnight UTC and
+clocks as January 1 of year zero UTC.
 
 ```lisp
 (-> "29 Feb 2024 13:45"
     (time.parse "02 Jan 2006 15:04" "UTC")
     (time.add (time.duration "1h30m"))
     (time.format "Monday 3:04 PM"))  ; "Thursday 3:15 PM"
-
-(time.from-unix 0)                 ; "1970-01-01T00:00:00Z"
-(time.unix "1969-12-31T23:59:59.5Z")  ; -1
 ```
 
-Layouts follow [Go's reference time](https://pkg.go.dev/time#Layout)
-and are limited to 256 bytes. Parsing returns an RFC 3339 timestamp.
-Prefer numeric offsets over abbreviations because Go can
-interpret unknown abbreviations as zero offset. Formatting accepts
-dates at midnight UTC and clocks on January 1 of year zero UTC.
-Unix conversions use whole seconds, rounding down. Years must fit 0000–9999.
+`time.unix` rounds down to whole Unix seconds. `time.from-unix` converts
+them back to a time. JSON encodes times as RFC 3339 strings with years
+0000–9999. Use `time.parse` to restore the instant after decoding.
 
 ### Elapsed time
 
-```lisp
-(define start "2025-03-09T00:00:00-05:00")
-(define end   "2025-03-10T00:00:00-04:00")
-(time.days-between start end)                     ; 1
-(time.hours (time.sub end start))     ; 23
-(time.minutes (time.sub "12:30" "09:00"))  ; 210
-(time.add start (time.sub end start))             ; "2025-03-09T23:00:00-05:00"
-```
-
-`time.sub` subtracts its second argument from its first, like `-`.
-Two clocks share the same date. Adding nanoseconds to a clock returns
-a clock with seconds and fractional seconds when needed. Use timestamps
-to cross midnight or change zones. `time.format-duration` accepts fractional
-nanoseconds for display, rounding ties away from zero.
-Durations use Go units from ns through h. Differences beyond the Go
-duration range (about 292 years) fail. The helpers `time.hours`, `time.minutes`,
-`time.seconds`, `time.milliseconds` and `time.microseconds` convert int64
-nanoseconds to fractional units as floats. Keep integer nanoseconds for
-exact calculations. Use `div` for whole units.
+Durations are integer nanoseconds. `time.duration` accepts Go units from
+ns through h. `time.sub` returns the first instant minus the second and
+fails if the difference exceeds int64 (about 292 years). Two clocks
+share a day. Use timestamps to cross midnight.
 
 ```lisp
 (define elapsed (+ (time.duration "1h") (time.duration "30m")))
-(time.format-duration elapsed)         ; "1h30m0s"
-(time.hours elapsed)                   ; 1.5
-(div elapsed (time.duration "1m"))     ; 90
+(time.format-duration elapsed)            ; "1h30m0s"
+(time.hours elapsed)                      ; 1.5
+(div elapsed (time.duration "1m"))        ; 90
+(time.minutes (time.sub "12:30" "09:00")) ; 210
+(time.add "19:25" elapsed)                ; "20:55"
 ```
+
+`time.hours`, `time.minutes`, `time.seconds`, `time.milliseconds` and
+`time.microseconds` convert int64 nanoseconds to floats. Only
+`time.format-duration` rounds fractional nanoseconds, with ties away from zero.
 
 ### Calendar time
 
+`time.add-date` adds signed years, months and days with Go's AddDate
+normalization. Date strings yield date strings and timestamps yield times.
+Component limits are 10,000 years, 120,000 months and 3,660,000 days.
+
 ```lisp
-(time.add-date "2024-02-28" 0 0 1)  ; "2024-02-29"
-(time.add-date "2024-01-31" 0 1 0)  ; "2024-03-02"
+(time.add-date "2024-01-31" 0 1 0) ; "2024-03-02"
+(time.weekday "2024-02-29")       ; "Thursday"
+
+(define start "2025-03-09T00:00:00-05:00")
+(define end   "2025-03-10T00:00:00-04:00")
+(time.days-between start end)     ; 1 calendar day
+(time.hours (time.sub end start)) ; 23 elapsed hours
 ```
-
-`time.weekday` returns an English name such as "Thursday" for a date
-or timestamp, optionally projected into a supplied zone.
-
-`time.add-date` applies signed years, months and days using Go's AddDate.
-Date-only strings yield date-only strings. Timestamp inputs yield times.
-February 31 normalizes into March. Component limits are 10,000 years,
-120,000 months and 3,660,000 days. `time.days-between start end` counts
-calendar days from start to end, ignoring time of day.
 
 ### Zones
 
-UTC is built in. Hosts can set `Config.DefaultTimeLocation` and expose
-additional names through `Config.TimeZones`. Mazaa never selects the
-machine's local zone implicitly.
+UTC is built in. Hosts expose named locations through `Config.TimeZones`.
+An explicit zone argument overrides the default. With no default, timestamps
+need an offset or Z and retain that offset.
 
-With a default location, write local timestamps like `2027-05-12T09:00:00`.
-For example, in America/Los_Angeles this resolves to `2027-05-12T09:00:00-07:00`.
-A numeric offset or Z fixes the instant. Mazaa displays that instant in the
-configured location and uses its daylight saving rules for calendar math.
-Without a default, include an offset or Z. Explicit offsets then stay intact.
-Plain dates and clocks retain their written values.
-
-Local timestamps in a skipped or repeated hour fail. Include the UTC offset
-to identify the instant. Calendar shifts into such hours follow Go's AddDate
-rules. A final zone argument overrides the default for that operation.
-Native times retain their location. JSON preserves only the offset.
-
-With New York registered as "NY", adding a day preserves local noon
-across the spring transition.
+`Config.DefaultTimeLocation` sets the location for local timestamps,
+display and calendar math. Explicit offsets still identify the same instant.
+For example, with America/Los_Angeles configured, local noon stays at noon
+when adding one day across the spring transition.
 
 ```lisp
-(define noon (time.parse "2025-03-08 12:00" "2006-01-02 15:04" "NY"))
-(time.add-date noon 0 0 1)                ; "2025-03-09T12:00:00-04:00"
-(time.add noon (time.duration "24h"))     ; "2025-03-09T13:00:00-04:00"
+(define noon (time.parse "2027-03-13T12:00:00"))
+(time.add-date noon 0 0 1)              ; 2027-03-14T12:00:00-07:00
+(time.add noon (time.duration "24h"))    ; 2027-03-14T13:00:00-07:00
 ```
+
+Skipped and repeated local input times require an explicit offset.
+Calendar shifts into those hours follow Go's AddDate rules. Native times
+retain location rules. JSON preserves only the offset.
 
 ## Collections and effects
 
 Collections are immutable. `(list a b)` builds `[a b]`. Pass `list` to
-`map` to wrap each element in a singleton list. Indexes are zero-based. Missing fields and
-out-of-range reads return nil. Invalid key types fail. List updates require
+`map` to wrap each element in a singleton list. Indexes are zero-based.
+Missing fields and out-of-range reads return nil. Invalid key types fail. List updates require
 an existing index. Map updates may add keys. Strings count Unicode code
 points. `range` and `strings.slice` exclude their end.
 

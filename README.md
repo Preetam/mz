@@ -12,14 +12,21 @@ Only the CLI uses a third-party terminal editor (readline).
 
 ## Try it
 
+Try the latest tagged release with Go 1.24 or later.
+
 ```sh
-go build -o mz ./cmd/mz
-./mz eval '(+ 1 2)'
-./mz run examples/accounts.mz
-./mz run examples/factorial.mz
-./mz run examples/pipeline.mz
-./mz run examples/sales.mz
-./mz repl
+go run github.com/Preetam/mz/cmd/mz@latest repl
+go run github.com/Preetam/mz/cmd/mz@latest eval '(+ 1 2)'
+```
+
+To run the checked-out version, start in the repository root.
+
+```sh
+go run ./cmd/mz repl
+go run ./cmd/mz run examples/accounts.mz
+go run ./cmd/mz run examples/factorial.mz
+go run ./cmd/mz run examples/pipeline.mz
+go run ./cmd/mz run examples/sales.mz
 ```
 
 The REPL keeps definitions between submissions and prompts with `...` for
@@ -77,9 +84,9 @@ place flags after the command and before its argument.
 
 ```sh
 mkdir -p data reports
-./mz repl --allow-read=./data --allow-write=./reports
-./mz eval --allow-read=. '(fs.list "/examples")'
-./mz run --allow-read=. examples/accounts.mz
+go run ./cmd/mz repl --allow-read=./data --allow-write=./reports
+go run ./cmd/mz eval --allow-read=. '(fs.list "/examples")'
+go run ./cmd/mz run --allow-read=. examples/accounts.mz
 ```
 
 Each flag accepts one existing directory. A named directory mounts at its
@@ -250,8 +257,9 @@ nil true false 42 3.14 "hello"
   namespace maps. A lexical binding shadows an entire namespace. Use `get`
   for literal keys containing dots. Binding names cannot contain dots.
 * Integer arithmetic is exact up to 4096 bits. Mixed arithmetic and division
-  use float64. Integer `div` truncates toward zero and `%` retains the dividend’s sign. Zero divisors and non-finite numbers
-  fail. Equality compares nested data by value and functions by identity.
+  use float64. `div` truncates toward zero and `%` retains the dividend’s
+  sign. Zero divisors and non-finite numbers fail.
+* Equality compares nested data by value and functions by identity.
   JSON integer tokens retain full precision. Integral floats may serialize
   as integers.
 
@@ -259,7 +267,7 @@ nil true false 42 3.14 "hello"
 
 Use global functions for arithmetic, conversions and collection pipelines.
 Use `(help "strings")` and `(help "math")` to explore the string and math libraries.
-The global `str` function converts a value to display text.
+`str` joins display values without separators. `(str 225 "m")` returns `"225m"`.
 
 ```lisp
 (-> "  tea coffee  " (strings.fields) (map strings.upper) (strings.join ", ")) ; "TEA, COFFEE"
@@ -300,12 +308,13 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 
 Collections are immutable. List indexes start at zero. Missing reads yield nil.
 List updates require an existing index. Map traversal through keys and values
-uses sorted keys. Sorts are stable and accept numeric or string keys.
+uses sorted keys. Sorts are stable and accept numbers, strings or times.
 `sort-by` accepts a string field name or a function and an optional order
 of `"asc"` (default) or `"desc"`. Field names are literal map keys. Missing
 or nil sort keys raise an error. Equal keys retain input order in both directions.
-`group-by` also takes a field name or a function. Group keys must be strings. Unique keeps first occurrences using deep comparisons
-and can take quadratic work. `range` and `strings.slice` exclude the end. String `count`
+`group-by` also takes a field name or a function. Group keys must be
+strings. `unique` keeps first occurrences and can take quadratic work.
+`range` and `strings.slice` exclude the end. String `count`
 and `strings.slice` use Unicode code points.
 
 ```lisp

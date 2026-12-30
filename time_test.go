@@ -53,7 +53,8 @@ func TestCalendarAndClock(t *testing.T) {
 		`(time.add "9999-12-31T23:59:59Z" (time.duration "1s"))`,
 		`(time.add-date "2000-01-01" 9223372036854775807 0 0)`,
 		`(time.format "2024-01-01T00:00:00+24:00" "15:04")`,
-		`(time.add-date "2023-02-29" 0 0 1)`, `(time.add-date "9999-12-31" 0 0 1)`,
+		`(time.add-date "2023-02-29" 0 0 1)`,
+		`(time.add-date "9999-12-31" 0 0 1)`,
 		`(time.days-between "2024-02-29" "2024-03-01" "Local")`,
 		`(time.sub "00:00" "24:00")`,
 		`(time.sub "2020-01-01T12:00:00Z" "12:00")`,
@@ -146,6 +147,7 @@ func TestDefaultTimeLocation(t *testing.T) {
 	s := rt.NewSession()
 	defer s.Close()
 	for src, want := range map[string]string{
+		`(time.parse "09:30" "15:04")`:                                       "0000-01-01T09:30:00Z",
 		`(time.parse "2027-05-12T09:00:00.123")`:                             "2027-05-12T09:00:00.123-07:00",
 		`(time.parse "2027-05-12T09:00:00-08:00")`:                           "2027-05-12T10:00:00-07:00",
 		`(time.parse "2027-05-12T16:00:00Z")`:                                "2027-05-12T09:00:00-07:00",
