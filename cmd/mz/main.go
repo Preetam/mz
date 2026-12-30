@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	_ "time/tzdata" // Support systems without a zone database.
 
 	"github.com/Preetam/mz"
 	"github.com/Preetam/mz/workspace"

@@ -185,7 +185,9 @@ Component limits are 10,000 years, 120,000 months and 3,660,000 days.
 
 ### Zones
 
-Use UTC or an IANA name such as `Asia/Tokyo`. Mazaa bundles the zone database.
+Use UTC or an IANA name such as `Asia/Tokyo`. Empty names and `Local` are invalid.
+The CLI includes fallback zone data. Embedders can add the same fallback
+with `import _ "time/tzdata"` in their main package.
 An explicit zone argument overrides the default. With no default, timestamps
 need an offset or Z and retain that offset.
 

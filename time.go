@@ -122,16 +122,12 @@ func (ev *evaluator) location(zone []any, fallback *time.Location) *time.Locatio
 		return fallback
 	}
 	name := ev.text(zone[0])
-	if name == "UTC" {
-		return time.UTC
+	if name == "" || name == "Local" {
+		ev.fail("expected UTC or an IANA time zone name")
 	}
-	load := zones()[name]
-	if load == nil {
-		ev.fail("unknown time zone %q", name)
-	}
-	loc, err := load()
+	loc, err := time.LoadLocation(name)
 	if err != nil {
-		ev.fail("load time zone %q: %v", name, err)
+		ev.fail("unknown time zone %q", name)
 	}
 	return loc
 }

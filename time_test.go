@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata"
 )
 
 func TestCalendarAndClock(t *testing.T) {
@@ -49,6 +50,7 @@ func TestCalendarAndClock(t *testing.T) {
 		`(time.add-date "2023-02-29" 0 0 1)`,
 		`(time.add-date "9999-12-31" 0 0 1)`,
 		`(time.days-between "2024-02-29" "2024-03-01" "Local")`,
+		`(time.format "2026-01-01T00:00:00Z" "15:04" "")`,
 		`(time.format "2026-01-01T00:00:00Z" "15:04" "../UTC")`,
 		`(time.sub "00:00" "24:00")`,
 		`(time.sub "2020-01-01T12:00:00Z" "12:00")`,
@@ -172,16 +174,5 @@ func TestDefaultTimeLocation(t *testing.T) {
 	}
 	if _, err := New(Config{}).Eval(ctx, `(time.parse "2027-05-12T09:00:00")`); err == nil || !strings.Contains(err.Error(), "missing UTC offset") {
 		t.Errorf("missing offset: %v", err)
-	}
-}
-
-func TestBundledZones(t *testing.T) {
-	if zones()["Asia/Tokyo"] == nil {
-		t.Fatal("missing Asia/Tokyo")
-	}
-	for name, load := range zones() {
-		if _, err := load(); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
 	}
 }

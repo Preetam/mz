@@ -410,8 +410,9 @@ indexes, and may add a final map key. An empty path refers to the root.
 Nonpositive settings select defaults. Steps charge for parsing, calls, loops,
 comparisons, string processing and host-boundary copies. Cancellation is
 cooperative. Native handlers must observe their context and bound their own
-work. The interpreter has no ambient access to files, networking, a shell,
-environment variables or dynamic Go execution.
+work. Programs have no general access to files, networking, a shell,
+environment variables or dynamic Go execution. Named time zones use Go’s
+`time.LoadLocation`, which can consult `ZONEINFO` and system zone files.
 
 This is an application-level sandbox. It offers no hard memory or process
 isolation. Definitions can accumulate across evaluations. Hosts should limit
