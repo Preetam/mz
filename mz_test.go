@@ -25,8 +25,10 @@ func check(t *testing.T, s *Session, src, want string) {
 
 func TestExamples(t *testing.T) {
 	for file, want := range map[string]string{
-		"accounts": `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
-		"pipeline": "50", "factorial": "[1,2,6,24,120,720,5040]",
+		"accounts":  `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
+		"pipeline":  "50",
+		"sales":     `{"North":20,"South":24}`,
+		"factorial": "[1,2,6,24,120,720,5040]",
 	} {
 		src, err := os.ReadFile("examples/" + file + ".mz")
 		if err != nil {

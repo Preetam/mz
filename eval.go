@@ -175,10 +175,7 @@ func (ev *evaluator) runCall(call tailCall) any {
 		if ev.depth > ev.MaxDepth {
 			ev.fail("call depth limit exceeded")
 		}
-		f, ok := call.callee.(*procedure)
-		if !ok {
-			ev.fail("expected function, got %T", call.callee)
-		}
+		f := ev.function(call.callee)
 		result := f.call(ev, call.args)
 		next, ok := result.(tailCall)
 		if !ok {

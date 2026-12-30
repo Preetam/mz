@@ -2,14 +2,21 @@ package mz
 
 import (
 	"encoding/json"
-	"math/big"
-
 	"errors"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+func (ev *evaluator) function(value any) *procedure {
+	f, ok := value.(*procedure)
+	if !ok {
+		ev.fail("expected function, got %T", value)
+	}
+	return f
+}
 
 func (ev *evaluator) text(v any) string {
 	s, ok := v.(string)

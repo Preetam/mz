@@ -13,6 +13,7 @@ go build -o mz ./cmd/mz
 ./mz run examples/accounts.mz
 ./mz run examples/factorial.mz
 ./mz run examples/pipeline.mz
+./mz run examples/sales.mz
 ./mz repl
 ```
 
@@ -258,12 +259,15 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 
 | Group | Functions |
 | --- | --- |
-| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` |
+| Numbers | `+` `-` `*` `/` `%` `abs` `min` `max` `sum` `mean` `floor` `ceil` `round` `sqrt` `pow` `log` `exp` `clamp` |
 | Predicates | `=` `!=` `<` `>` `<=` `>=` `not` |
 | Conversion | `type` `str` `number` `json.parse` `json.stringify` |
-| Access | `count` `get` `set` `keys` `values` `merge` `contains` |
-| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `take` `drop` `concat` `range` |
-| Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` |
+| Access | `count` `get` `set` `get-in` `set-in` `contains` |
+| Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` |
+| Lists | `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
+| Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `any` `all` |
+| Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` `repeat` `fields` `lines` |
+| String matching | `starts-with` `ends-with` `trim-prefix` `trim-suffix` `index-of` |
 | Resources | `session.resources` `resource.close` |
 | Diagnostics | `session.vars` `help` `print` `assert` `error` |
 
@@ -273,7 +277,7 @@ uses sorted keys. Sorts are stable and accept numeric or string keys.
 `sort-by` accepts a string field name or a function and an optional order
 of `"asc"` (default) or `"desc"`. Field names are literal map keys. Missing
 or nil sort keys raise an error. Equal keys retain input order in both directions.
-Group keys must be strings. Unique keeps first occurrences using deep comparisons
+`group-by` also takes a field name or a function. Group keys must be strings. Unique keeps first occurrences using deep comparisons
 and can take quadratic work. Range and slice exclude the end. String count
 and slice use Unicode code points.
 
@@ -281,6 +285,50 @@ and slice use Unicode code points.
 (define times (lambda (n) (lambda (x) (* x n))))
 (-> (range 1 5) (map (times 2)) (reduce + 0)) ; 20
 ```
+
+### Working with records
+
+The [sales example](examples/sales.mz) splits a text report into rows,
+groups them by region and computes one total per group. For already parsed
+records, the whole calculation is a single pipeline.
+
+```lisp
+(-> [{"region" "North" "amount" 12.5}
+     {"region" "South" "amount" 24}
+     {"region" "North" "amount" 7.5}]
+    (group-by "region")
+    (map-values (lambda (rows) (sum (pluck rows "amount")))))
+; {"North":20,"South":24}
+```
+
+`map-values` visits values in sorted key order. `entries` produces sorted
+`[key value]` pairs. `from-entries` keeps the last value for each key.
+`select-keys` and `omit` take a list of field names and ignore missing keys.
+
+```lisp
+(define data {"items" [{"name" "tea" "price" 5}]})
+(define updated (set-in data ["items" 0 "price"] 6))
+[(get-in data ["items" 0 "price"]) (get-in updated ["items" 0 "price"])]
+; [5,6]
+```
+
+Paths use literal keys and zero-based indexes. `get-in` returns nil for
+a missing step. `set-in` needs existing intermediate containers and list
+indexes, and may add a final map key. An empty path refers to the root.
+
+### Lists, text and numbers
+
+- `first` and `last` return nil for empty lists. `append` adds one item.
+  `flatten` removes one level of list nesting. `zip` stops at the shorter
+  input. `chunk` accepts a positive size and keeps the final partial chunk.
+- `any` and `all` evaluate predicates left to right and stop once the answer
+  is known. On empty lists they return false and true respectively.
+- `fields` splits on runs of Unicode whitespace. `lines` recognizes LF and
+  CRLF and preserves interior blank lines. `index-of` returns a code point
+  index or nil. `repeat` takes a nonnegative integer.
+- `floor`, `ceil` and `round` preserve the input numeric type. Ties round
+  away from zero. `clamp` uses inclusive bounds. `sqrt`, `pow`, `log`
+  (natural logarithm) and `exp` use float64 and reject non-finite results.
 
 ## Execution limits and trust
 
