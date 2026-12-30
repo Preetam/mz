@@ -21,6 +21,10 @@ Calls take data first. Each pipeline stage inserts the prior result first.
 Collections are immutable. Use (get row "key") or row.key. List indexes
 start at zero. Use (if test yes no) and (let ((x expr)) body).
 
+Use (time.add-days "2024-02-28" 1) for a date, (time.days-between start end)
+for calendar days and (time.seconds-between "09:00" "10:30") for elapsed
+seconds. Clock times share a day. Use timestamps for overnight intervals.
+
 Discover capabilities with (help), (help "strings"), (help "map"),
 (session.vars), (examples) and (examples "analysis"). Bind effectful
 results once before reusing them. Errors propagate unless caught with

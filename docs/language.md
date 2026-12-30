@@ -106,6 +106,36 @@ of insertion order. Functions and handles compare by identity. Use
 `errors.is` for error matching across wrappers. Other distinct types compare
 unequal. Ordering requires two numbers or two strings.
 
+## Dates and times
+
+Time functions parse strings directly. Use ISO dates (`YYYY-MM-DD`),
+RFC 3339 timestamps with an explicit offset or Z, or 24-hour clocks
+(`HH:MM` or `HH:MM:SS` with optional fractional seconds).
+
+```lisp
+(time.add-days "2024-02-28" 1)             ; "2024-02-29"
+(time.format "2024-02-29" "Mon, Jan 2")   ; "Thu, Feb 29"
+(time.seconds-between "23:30" "00:15")    ; -83700
+(define start "2025-03-09T00:00:00-05:00")
+(define end   "2025-03-10T00:00:00-04:00")
+(time.days-between start end)              ; 1
+(time.seconds-between start end)           ; 82800
+```
+
+Differences are signed, end minus start. Calendar days compare date labels.
+Elapsed seconds are floats and require two timestamps or two clocks on the
+same day. Use timestamps to cross midnight. Date addition accepts integer
+days and keeps the year in 0000–9999.
+
+`time.format` uses a Go layout of up to 256 bytes. Dates default to midnight
+UTC and clocks to January 1 of year zero UTC. Both `time.format` and
+`time.days-between` accept an optional final zone name. It converts timestamps
+before formatting or comparing dates. Without it each timestamp keeps its
+own offset. Date and clock literals keep their written values.
+
+UTC is always available. Hosts can supply additional names through
+`Config.TimeZones` and register a clock with `rt.Register` if needed.
+
 ## Collections and effects
 
 Collections are immutable. Indexes are zero-based. Missing fields and

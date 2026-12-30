@@ -8,18 +8,20 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Config sets runtime limits. Nonpositive fields select defaults.
 type Config struct {
-	Workspace     Workspace // Optional filesystem shared by sessions of this runtime.
-	MaxSteps      int       // Work budget, including collection and string processing.
-	MaxDepth      int       // Parser nesting, evaluation stack and nested values.
-	MaxOutput     int       // Bytes captured from print.
-	MaxCollection int       // Elements per collection.
-	MaxString     int       // Bytes per string.
-	MaxSource     int       // Bytes per program.
-	MaxResources  int       // Live resources per session.
+	TimeZones     map[string]*time.Location // Optional named zones available to time functions.
+	Workspace     Workspace                 // Optional filesystem shared by sessions of this runtime.
+	MaxSteps      int                       // Work budget, including collection and string processing.
+	MaxDepth      int                       // Parser nesting, evaluation stack and nested values.
+	MaxOutput     int                       // Bytes captured from print.
+	MaxCollection int                       // Elements per collection.
+	MaxString     int                       // Bytes per string.
+	MaxSource     int                       // Bytes per program.
+	MaxResources  int                       // Live resources per session.
 }
 
 // Result contains the final value and captured print output. Output remains
@@ -61,6 +63,7 @@ func (*procedure) String() string { return "<function>" }
 
 // New builds a runtime with the standard function catalog.
 func New(c Config) *Runtime {
+	c.TimeZones = maps.Clone(c.TimeZones)
 	// Register copies the catalog before writing to it.
 	r := &Runtime{config: c.withDefaults(), funcs: standardLibrary, bindings: standardBindings}
 	if c.Workspace != nil {
