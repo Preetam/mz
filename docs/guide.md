@@ -2,6 +2,12 @@ Use mz.eval to run Mazaa Lisp. Multiple forms run left to right. The last
 value returns. Definitions persist within a session. Only nil and false
 are falsey. Semicolons start line comments.
 
+Write lists as [a b] and maps as {"key" value}, without commas or colons.
+Bindings in one let cannot see each other, so nest let or use define.
+Common names are (count xs), (sum xs), (mean xs), (math.round x),
+(math.floor x) and (math.ceil x). Names from other Lisps, such as list,
+let*, length, apply and floor, are not defined.
+
 ```lisp
 (define rows [{"name" "A" "score" 42} {"name" "B" "score" 81}])
 (-> rows
