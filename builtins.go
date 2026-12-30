@@ -56,7 +56,8 @@ var builtins = []builtin{
 	{"print args...", "Append a line to the evaluation output. Return nil.", 0, -1, (*evaluator).print},
 	{"assert condition [message]", "Fail if condition is false or nil.", 1, 2, (*evaluator).assert},
 	{"error message", "Abort evaluation with a message.", 1, 1, (*evaluator).failWithMessage},
-	{"help [name]", "Describe one function or list all functions.", 0, 1, (*evaluator).help},
+	{"help [name]", "Describe a function, list a namespace, or list all functions.", 0, 1, (*evaluator).help},
+	{"session.vars", "List top-level bindings by name and type.", 0, 0, (*evaluator).sessionVars},
 
 	{"count xs", "List length, map size or Unicode code point count.", 1, 1, (*evaluator).count},
 	{"get xs key", "Read a field or zero-based list index, default nil.", 2, 2, func(ev *evaluator, a []any) any { return ev.get(a[0], a[1]) }},
@@ -74,7 +75,7 @@ var builtins = []builtin{
 	{"reduce xs f initial", "Fold left using (f accumulator item).", 3, 3, (*evaluator).reduce},
 	{"group-by xs f", "Group elements by string keys from f.", 2, 2, (*evaluator).groupBy},
 	{"sort xs", "Stable ascending order of numbers or strings.", 1, 1, (*evaluator).sorted},
-	{"sort-by xs f", "Stable ascending order by (f item).", 2, 2, (*evaluator).sorted},
+	{"sort-by xs key [order]", "Stable sort by a field name or function. Order is asc (default) or desc.", 2, 3, (*evaluator).sorted},
 	{"map xs f", "Apply f to each element.", 2, 2, (*evaluator).mapList},
 	{"filter xs predicate", "Keep matching elements.", 2, 2, (*evaluator).filter},
 	{"pluck xs key", "Read key from each element.", 2, 2, (*evaluator).pluck},
@@ -259,22 +260,53 @@ func (ev *evaluator) print(a []any) any {
 	return nil
 }
 
-func (ev *evaluator) help(a []any) any {
-	info := func(k string) any {
-		f := ev.funcs[k]
-		if f == nil {
-			ev.fail("unknown function %s", k)
-		}
-		return map[string]any{"name": k, "signature": "(" + f.signature + ")", "description": f.description}
+func (p *procedure) describe(name string) map[string]any {
+	return map[string]any{
+		"name":        name,
+		"signature":   "(" + p.signature + ")",
+		"description": p.description,
 	}
-	if len(a) > 0 {
-		return info(ev.text(a[0]))
-	}
+}
 
-	names := sortedKeys(ev, ev.funcs)
+func (ev *evaluator) help(args []any) any {
+	catalog := ev.funcs
+	if len(args) > 0 {
+		name := ev.text(args[0])
+		if proc, ok := catalog[name]; ok {
+			return proc.describe(name)
+		}
+
+		// Match complete namespace segments. Filter before sorting so a small
+		// namespace can be queried even when the full catalog exceeds the limit.
+		prefix := name + "."
+		catalog = make(map[string]*procedure)
+		for key, proc := range ev.funcs {
+			ev.tick(1 + len(key)/16)
+			if strings.HasPrefix(key, prefix) {
+				if len(catalog) >= ev.MaxCollection {
+					ev.fail("collection limit exceeded")
+				}
+				catalog[key] = proc
+			}
+		}
+		if len(catalog) == 0 {
+			ev.fail("unknown function or namespace %q", name)
+		}
+	}
+	names := sortedKeys(ev, catalog)
 	entries := make([]any, len(names))
 	for i, name := range names {
-		entries[i] = info(name)
+		entries[i] = catalog[name].describe(name)
+	}
+	return entries
+}
+
+// Inspect bindings without traversing the data or closures they retain.
+func (ev *evaluator) sessionVars(_ []any) any {
+	names := sortedKeys(ev, ev.globals)
+	entries := make([]any, len(names))
+	for i, name := range names {
+		entries[i] = map[string]any{"name": name, "type": typeName(ev.globals[name])}
 	}
 	return entries
 }

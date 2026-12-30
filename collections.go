@@ -217,24 +217,55 @@ func (ev *evaluator) contains(a []any) any {
 
 // Compute each key once, in input order. A key function may have host
 // effects, so running it inside the comparator would change program behavior.
-func (ev *evaluator) sorted(a []any) any {
-	xs := ev.list(a[0])
-	ev.size(len(xs))
-	out := make([]any, 0, len(xs))
+func (ev *evaluator) sorted(args []any) any {
+	items := ev.list(args[0])
+	ev.size(len(items))
+	descending := false
+	if len(args) == 3 {
+		switch ev.text(args[2]) {
+		case "asc":
+		case "desc":
+			descending = true
+		default:
+			ev.fail("sort-by order must be asc or desc")
+		}
+	}
+
+	var key any
+	if len(args) > 1 {
+		key = args[1]
+		switch key.(type) {
+		case string, *procedure:
+		default:
+			ev.fail("sort-by expects a field name or function")
+		}
+	}
 
 	type pair struct{ key, value any }
-	pairs := make([]pair, len(xs))
-	for i, z := range xs {
-		k := z
-		if len(a) == 2 {
-			k = ev.invoke(a[1], z)
+	pairs := make([]pair, len(items))
+	for i, item := range items {
+		k := item
+		switch selector := key.(type) {
+		case string:
+			k = ev.get(item, selector)
+			if k == nil {
+				ev.fail("sort-by item %d has missing or nil field %q", i, selector)
+			}
+		case *procedure:
+			k = ev.invoke(selector, item)
 		}
 		ev.compare(k, k) // Validate singleton inputs too.
-		pairs[i] = pair{k, z}
+		pairs[i] = pair{k, item}
 	}
-	slices.SortStableFunc(pairs, func(a, b pair) int { return ev.compare(a.key, b.key) })
-	for _, p := range pairs {
-		out = append(out, p.value)
+	slices.SortStableFunc(pairs, func(a, b pair) int {
+		if descending {
+			return ev.compare(b.key, a.key)
+		}
+		return ev.compare(a.key, b.key)
+	})
+	out := make([]any, len(items))
+	for i, p := range pairs {
+		out[i] = p.value
 	}
 	return out
 }

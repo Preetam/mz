@@ -137,6 +137,7 @@ func (s *Session) Eval(ctx context.Context, src string) (res Result, err error) 
 		return res, ErrSessionClosed
 	}
 	ev := s.rt.newEvaluator(ctx)
+	ev.globals = s.root.values
 	body, err := ev.parse(src)
 	if err != nil {
 		return Result{}, err

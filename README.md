@@ -1,6 +1,8 @@
 # Mazaa (mz)
 
-Mazaa is a small Lisp for embedding a stateful evaluation tool in Go applications.
+Mazaa is an embeddable computational environment for AI agents. A Go host
+can expose one tool, `mz.eval(source)`, and register capabilities as Lisp
+functions. An agent can reuse data and programs across calls to that tool.
 The library and CLI use only the Go standard library (Go 1.22+).
 
 ## Try it
@@ -32,6 +34,35 @@ followed by the result and sends errors to stderr.
  "names" (pluck large "name")}
 ; {"count":2,"names":["Bob","Carol"],"revenue":800}
 ```
+
+## Continuing a computation
+
+Run these as separate submissions to the same REPL or Go session.
+
+```lisp
+(define accounts [{"name" "Alice" "revenue" 100}
+                  {"name" "Bob" "revenue" 500}
+                  {"name" "Carol" "revenue" 300}])
+```
+
+```lisp
+(session.vars)
+; [{"name":"accounts","type":"list"}]
+```
+
+```lisp
+(-> accounts
+    (filter (lambda (a) (> a.revenue 200)))
+    (sort-by "revenue" "desc")
+    (take 10)
+    (pluck "name"))
+; ["Bob","Carol"]
+```
+
+`session.vars` lists top-level bindings in name order. It excludes local
+bindings and registered functions. Read a binding by evaluating its name.
+`define` returns the full bound value. The host decides what to forward
+to the model.
 
 ## Embed
 
@@ -111,6 +142,25 @@ is checked by `go test ./...`.
   definitions and host effects in place. Close a session to release its bindings.
   Subsequent calls to `Eval` return `mz.ErrSessionClosed`.
 
+## State and authority
+
+| Lifetime | Owner | What survives |
+| --- | --- | --- |
+| Evaluation | Evaluator | The context, work budget and output apply to one call. |
+| Session | Embedding application | Definitions and closures survive model calls and conversation compaction while the same session stays open. |
+| Workspace | Host | Durable storage across restarts is outside the current runtime. |
+
+A runtime supplies the same registered capabilities to every session it creates.
+Use separate runtimes for different capability sets and separate sessions for
+different users or tenants. A handler should check authorization on every call
+using the current context. A saved closure uses that context too. Revoking
+permission cannot erase data already saved in a session. Close the session
+when that data must no longer be available.
+
+Keep credentials, approvals and scheduling in the host. Integrations can
+register functions under dotted names without changes to the evaluator.
+Session resources, durable programs and plugin loading are future work.
+
 ## Language
 
 The call syntax follows [mini-lisp](https://github.com/Preetam/mini-lisp).
@@ -157,6 +207,11 @@ nil true false 42 3.14 "hello"
 ## Function discovery
 
 `(help)` returns the function catalog in name order, including host functions.
+`(help "json")` lists functions under `json.`, including nested namespaces.
+An exact function name takes precedence over a namespace. Unknown names
+produce an error. For example, `(pluck (help "json") "name")` returns
+`["json.parse","json.stringify"]`.
+
 `(help "map")` returns a single record like this one.
 
 ```json
@@ -171,11 +226,14 @@ nil true false 42 3.14 "hello"
 | Access | `count` `get` `set` `keys` `values` `merge` `contains` |
 | Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `take` `drop` `concat` `range` |
 | Strings | `split` `join` `trim` `lower` `upper` `replace` `slice` |
-| Diagnostics | `help` `print` `assert` `error` |
+| Diagnostics | `session.vars` `help` `print` `assert` `error` |
 
 Collections are immutable. List indexes start at zero. Missing reads yield nil.
 List updates require an existing index. Map traversal through keys and values
 uses sorted keys. Sorts are stable and accept numeric or string keys.
+`sort-by` accepts a string field name or a function and an optional order
+of `"asc"` (default) or `"desc"`. Field names are literal map keys. Missing
+or nil sort keys raise an error. Equal keys retain input order in both directions.
 Group keys must be strings. Unique keeps first occurrences using deep comparisons
 and can take quadratic work. Range and slice exclude the end. String count
 and slice use Unicode code points.

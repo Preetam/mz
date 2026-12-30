@@ -12,10 +12,11 @@ import (
 // so invoking a saved function always uses the current budget and context.
 type evaluator struct {
 	budget
-	pos   position
-	depth int
-	out   strings.Builder
-	funcs map[string]*procedure
+	pos     position
+	depth   int
+	out     strings.Builder
+	funcs   map[string]*procedure
+	globals map[string]any // Session bindings only, never lambda or let locals.
 }
 
 func (r *Runtime) newEvaluator(ctx context.Context) *evaluator {
