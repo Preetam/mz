@@ -13,15 +13,16 @@ import (
 
 // Config sets runtime limits. Nonpositive fields select defaults.
 type Config struct {
-	TimeZones     map[string]*time.Location // Optional named zones available to time functions.
-	Workspace     Workspace                 // Optional filesystem shared by sessions of this runtime.
-	MaxSteps      int                       // Work budget, including collection and string processing.
-	MaxDepth      int                       // Parser nesting, evaluation stack and nested values.
-	MaxOutput     int                       // Bytes captured from print.
-	MaxCollection int                       // Elements per collection.
-	MaxString     int                       // Bytes per string.
-	MaxSource     int                       // Bytes per program.
-	MaxResources  int                       // Live resources per session.
+	DefaultTimeLocation *time.Location            // Optional location for local timestamp input and instant display.
+	TimeZones           map[string]*time.Location // Optional named zones available to time functions.
+	Workspace           Workspace                 // Optional filesystem shared by sessions of this runtime.
+	MaxSteps            int                       // Work budget, including collection and string processing.
+	MaxDepth            int                       // Parser nesting, evaluation stack and nested values.
+	MaxOutput           int                       // Bytes captured from print.
+	MaxCollection       int                       // Elements per collection.
+	MaxString           int                       // Bytes per string.
+	MaxSource           int                       // Bytes per program.
+	MaxResources        int                       // Live resources per session.
 }
 
 // Result contains the final value and captured print output. Output remains

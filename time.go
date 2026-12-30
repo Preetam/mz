@@ -6,7 +6,7 @@ import (
 )
 
 var timeBuiltins = []builtin{
-	{"time.parse text [layout [zone]]", "Parse a time using RFC3339 or a Go layout. Missing zones default to UTC.", 1, 3, (*evaluator).readTime},
+	{"time.parse text [layout [zone]]", "Parse a time using RFC3339 or a Go layout. Local timestamps require a host location or explicit offset.", 1, 3, (*evaluator).readTime},
 	{"time.format value layout [zone]", "Format a date, timestamp or clock with a Go layout such as 2006-01-02.", 2, 3, (*evaluator).formatTime},
 	{"time.weekday value [zone]", "English weekday name for a date or timestamp.", 1, 2, (*evaluator).weekday},
 	{"time.duration text", "Parse a Go duration such as 1h30m or -250ms into integer nanoseconds.", 1, 1, (*evaluator).duration},
@@ -21,7 +21,7 @@ var timeBuiltins = []builtin{
 	{"time.add-date value years months days [zone]", "Shift a date or timestamp by calendar units using Go AddDate normalization.", 4, 5, (*evaluator).addDate},
 	{"time.days-between start end [zone]", "Count signed calendar days from start to end, ignoring time of day.", 2, 3, (*evaluator).daysBetween},
 	{"time.unix timestamp", "Whole seconds since 1970-01-01T00:00:00Z, rounded down.", 1, 1, (*evaluator).unixSeconds},
-	{"time.from-unix seconds", "Convert integer Unix seconds to a time in UTC.", 1, 1, (*evaluator).fromUnix},
+	{"time.from-unix seconds", "Convert integer Unix seconds to a time.", 1, 1, (*evaluator).fromUnix},
 }
 
 type timeKind int
@@ -50,10 +50,57 @@ func (ev *evaluator) parseTime(value any) (time.Time, timeKind) {
 		}
 	}
 	t, err := time.ParseInLocation(layout, s, time.UTC)
-	if err != nil || kind == timestamp && !validTimestamp(s) {
+	if kind == timestamp {
+		if err == nil && validTimestamp(s) {
+			return ev.defaultTime(t), timestamp
+		}
+		if len(s) >= 19 && s[13] == ':' && (len(s) == 19 || s[19] == '.') {
+			wall, err := time.ParseInLocation("2006-01-02T15:04:05", s, time.UTC)
+			if err == nil {
+				return ev.resolveLocal(wall, ev.DefaultTimeLocation), timestamp
+			}
+		}
+		ev.fail("invalid timestamp, expected YYYY-MM-DDTHH:MM:SS with optional UTC offset")
+	}
+	if err != nil {
 		ev.fail("invalid time, expected YYYY-MM-DD, RFC3339 or HH:MM[:SS]")
 	}
 	return t, kind
+}
+
+// A numeric offset fixes the instant. Attach the host's location so later
+// calendar operations also know about transitions beyond that instant.
+func (ev *evaluator) defaultTime(t time.Time) time.Time {
+	if ev.DefaultTimeLocation != nil {
+		t = t.In(ev.DefaultTimeLocation)
+	}
+	return ev.checkedTime(t)
+}
+
+// wall holds the requested local fields in UTC. Go's Date silently chooses
+// one side of a transition. Check that the local fields exist and that
+// neither adjacent offset gives a second instant with the same fields.
+func (ev *evaluator) resolveLocal(wall time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		ev.fail("missing UTC offset, supply Z or a numeric offset such as -07:00")
+	}
+	t := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc)
+	_, offset := t.Zone()
+	if !t.Add(time.Duration(offset) * time.Second).Equal(wall) {
+		ev.fail("nonexistent local time in %s, use a timestamp with an explicit UTC offset", loc)
+	}
+	start, end := t.ZoneBounds()
+	for _, boundary := range []time.Time{start.Add(-time.Nanosecond), end} {
+		_, other := boundary.Zone()
+		if other == offset {
+			continue
+		}
+		candidate := wall.Add(-time.Duration(other) * time.Second).In(loc)
+		if _, actual := candidate.Zone(); actual == other {
+			ev.fail("ambiguous local time in %s, supply an explicit UTC offset", loc)
+		}
+	}
+	return ev.checkedTime(t)
 }
 
 // After Go checks the layout, reject its permissive extensions to RFC3339
@@ -119,17 +166,37 @@ func (ev *evaluator) layout(v any) string {
 	return layout
 }
 
+var probeLocation = time.FixedZone("", 3600)
+
 func (ev *evaluator) readTime(a []any) any {
 	if len(a) == 1 {
 		return ev.instant(a[0])
 	}
 	text, layout := ev.text(a[0]), ev.layout(a[1])
-	loc := ev.location(a[2:], time.UTC)
+	loc := ev.location(a[2:], ev.DefaultTimeLocation)
+	// A zone-free layout parses to different instants in two fixed
+	// locations. Explicit offsets identify the same instant in both.
+	wall, err := time.ParseInLocation(layout, text, time.UTC)
+	if err == nil {
+		probe, probeErr := time.ParseInLocation(layout, text, probeLocation)
+		if probeErr == nil && !wall.Equal(probe) {
+			if loc == nil && (layout == time.DateOnly || layout == time.TimeOnly || layout == "15:04") {
+				return wall
+			}
+			return ev.resolveLocal(wall, loc)
+		}
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
 	t, err := time.ParseInLocation(layout, text, loc)
 	if err != nil {
 		ev.fail("time does not match layout %q", layout)
 	}
-	return ev.checkedTime(t)
+	if len(a) == 3 {
+		return ev.checkedTime(t.In(loc))
+	}
+	return ev.defaultTime(t)
 }
 
 func (ev *evaluator) formatTime(a []any) any {
@@ -212,7 +279,7 @@ func (ev *evaluator) fromUnix(a []any) any {
 	if seconds < -62167219200 || seconds > 253402300799 {
 		ev.fail("Unix seconds outside years 0000–9999")
 	}
-	return ev.checkedTime(time.Unix(seconds, 0).UTC())
+	return ev.defaultTime(time.Unix(seconds, 0).UTC())
 }
 
 func (ev *evaluator) addDate(a []any) any {

@@ -124,8 +124,8 @@ returns `"225m"`. The string limit applies to the combined result.
 
 ## Dates and times
 
-Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps with Z or a numeric
-offset, and 24-hour clocks (`HH:MM` or `HH:MM:SS` with optional fractional
+Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps or local timestamps
+when the host supplies a default location, and 24-hour clocks (`HH:MM` or `HH:MM:SS` with optional fractional
 seconds). Times are immutable. Durations are ordinary integer nanoseconds.
 `time.duration` and `time.sub` return integers. `time.add` takes a time
 and a signed int64 count of nanoseconds. `time.parse` and `time.from-unix`
@@ -136,7 +136,7 @@ RFC 3339 strings. Use `time.parse` to restore an instant after decoding.
 
 ```lisp
 (-> "29 Feb 2024 13:45"
-    (time.parse "02 Jan 2006 15:04")
+    (time.parse "02 Jan 2006 15:04" "UTC")
     (time.add (time.duration "1h30m"))
     (time.format "Monday 3:04 PM"))  ; "Thursday 3:15 PM"
 
@@ -146,7 +146,7 @@ RFC 3339 strings. Use `time.parse` to restore an instant after decoding.
 
 Layouts follow [Go's reference time](https://pkg.go.dev/time#Layout)
 and are limited to 256 bytes. Parsing returns an RFC 3339 timestamp.
-Missing zones default to UTC. Prefer numeric offsets because Go can
+Prefer numeric offsets over abbreviations because Go can
 interpret unknown abbreviations as zero offset. Formatting accepts
 dates at midnight UTC and clocks on January 1 of year zero UTC.
 Unix conversions use whole seconds, rounding down. Years must fit 0000–9999.
@@ -198,14 +198,21 @@ calendar days from start to end, ignoring time of day.
 
 ### Zones
 
-UTC is built in. Hosts supply named locations through `Config.TimeZones`
-and can register a clock if needed. An optional final zone on `time.parse`
-interprets local input. On `time.format`, `time.add`, `time.add-date` and
-`time.days-between` it projects timestamps into that zone. Dates and clocks
-keep their written values. Native times retain named locations through
-arithmetic. RFC 3339 strings retain only the offset. After a JSON round
-trip, supply the zone again for daylight saving rules.
-Skipped and repeated local times follow Go's time.Date behavior.
+UTC is built in. Hosts can set `Config.DefaultTimeLocation` and expose
+additional names through `Config.TimeZones`. Mazaa never selects the
+machine's local zone implicitly.
+
+With a default location, write local timestamps like `2027-05-12T09:00:00`.
+For example, in America/Los_Angeles this resolves to `2027-05-12T09:00:00-07:00`.
+A numeric offset or Z fixes the instant. Mazaa displays that instant in the
+configured location and uses its daylight saving rules for calendar math.
+Without a default, include an offset or Z. Explicit offsets then stay intact.
+Plain dates and clocks retain their written values.
+
+Local timestamps in a skipped or repeated hour fail. Include the UTC offset
+to identify the instant. Calendar shifts into such hours follow Go's AddDate
+rules. A final zone argument overrides the default for that operation.
+Native times retain their location. JSON preserves only the offset.
 
 With New York registered as "NY", adding a day preserves local noon
 across the spring transition.

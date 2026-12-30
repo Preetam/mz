@@ -63,7 +63,10 @@ is checked by `go test ./...`.
 * `Result.Value` and handler arguments use nil, bool, int64, float64, string,
   `time.Time`, `[]any`, `map[string]any`, and opaque `mz.Resource` handles. Functions display as `<function>`.
   Use `rt.Format(ctx, value)` for CLI-style display. JSON encoding excludes functions, handles and errors.
-* Time values preserve their location and discard monotonic readings on import.
+* Time values discard monotonic readings on import. Set
+  `Config.DefaultTimeLocation` to a host-loaded `*time.Location` to interpret
+  local timestamps and display instants there. Leave it nil to preserve
+  incoming offsets and require explicit zones for timestamps.
   Use RFC 3339 representable times. A Go `time.Duration` becomes an
   `int64` nanosecond count in Mazaa and in handler arguments.
 * Lists and maps are deep-copied at the host boundary. Handlers can return

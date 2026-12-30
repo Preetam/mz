@@ -83,6 +83,9 @@ func (ev *evaluator) convert(v any, dir direction, depth int) any {
 		return v
 	case time.Time:
 		// Keep the location, but remove the process-local monotonic reading.
+		if dir == fromHost {
+			return ev.defaultTime(x.Round(0))
+		}
 		return ev.checkedTime(x.Round(0))
 	case nil, bool, int64:
 		return v

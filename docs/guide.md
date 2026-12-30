@@ -27,7 +27,8 @@ Use (time.add-date "2024-02-28" 0 0 1) for years, months and days.
 Use (time.format-duration ns) for display. Add elapsed time with
 (time.add t (time.duration "1h30m")). Clocks share a day.
 (time.add "19:25" (time.duration "2h47m")) returns "22:12".
-Use RFC3339 timestamps across midnight. (time.weekday "2024-02-29")
+Across midnight use timestamps. With a host default zone, write local
+times like 2027-05-12T09:00:00. Otherwise include Z or an offset. (time.weekday "2024-02-29")
 returns "Thursday". See (help "time").
 
 Discover capabilities with (help), (help "strings"), (help "map"),

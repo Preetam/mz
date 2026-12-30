@@ -133,3 +133,48 @@ func TestTimeComposition(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultTimeLocation(t *testing.T) {
+	pacific, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := New(Config{DefaultTimeLocation: pacific})
+	if err := rt.Register("clock.epoch", "Unix epoch.", func(context.Context, []any) (any, error) { return time.Unix(0, 0).UTC(), nil }); err != nil {
+		t.Fatal(err)
+	}
+	s := rt.NewSession()
+	defer s.Close()
+	for src, want := range map[string]string{
+		`(time.parse "2027-05-12T09:00:00.123")`:                             "2027-05-12T09:00:00.123-07:00",
+		`(time.parse "2027-05-12T09:00:00-08:00")`:                           "2027-05-12T10:00:00-07:00",
+		`(time.parse "2027-05-12T16:00:00Z")`:                                "2027-05-12T09:00:00-07:00",
+		`(time.parse "2027-12-12T16:00:00Z")`:                                "2027-12-12T08:00:00-08:00",
+		`(time.parse "2027-05-12 09:00" "2006-01-02 15:04")`:                 "2027-05-12T09:00:00-07:00",
+		`(time.parse "2027-05-12 09:00" "2006-01-02 15:04" "UTC")`:           "2027-05-12T09:00:00Z",
+		`(time.add-date "2027-03-13T09:00:00" 0 0 1)`:                        "2027-03-14T09:00:00-07:00",
+		`(time.add "2027-03-13T09:00:00-08:00" (time.duration "24h"))`:       "2027-03-14T10:00:00-07:00",
+		`(time.add "2027-11-06T09:00:00" (time.duration "24h"))`:             "2027-11-07T08:00:00-08:00",
+		`(time.sub "2027-11-07T01:30:00-08:00" "2027-11-07T01:30:00-07:00")`: "3600000000000",
+		`(json.stringify (time.from-unix 0))`:                                `"1969-12-31T16:00:00-08:00"`,
+		`(clock.epoch)`:                                                      "1969-12-31T16:00:00-08:00",
+		`(time.format (clock.epoch) "15:04" "UTC")`:                          "00:00",
+		`(time.weekday "1970-01-01")`:                                        "Thursday",
+		`(time.weekday "1970-01-01T00:00:00Z")`:                              "Wednesday",
+		`(time.format "19:25" "15:04")`:                                      "19:25",
+	} {
+		check(t, s, src, want)
+	}
+	for src, hint := range map[string]string{
+		`(time.parse "2027-03-14T02:30:00")`:                 "nonexistent",
+		`(time.parse "2027-11-07T01:30:00")`:                 "ambiguous",
+		`(time.parse "2027-11-07 01:30" "2006-01-02 15:04")`: "ambiguous",
+	} {
+		if _, err := s.Eval(ctx, src); err == nil || !strings.Contains(err.Error(), hint) || !strings.Contains(err.Error(), "offset") {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	if _, err := New(Config{}).Eval(ctx, `(time.parse "2027-05-12T09:00:00")`); err == nil || !strings.Contains(err.Error(), "missing UTC offset") {
+		t.Errorf("missing offset: %v", err)
+	}
+}
