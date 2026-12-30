@@ -33,6 +33,11 @@ Discover capabilities with (help), (help "strings"), (help "map"),
 results once before reusing them. Errors propagate unless caught with
 (try expr (catch err recovery)). Earlier effects survive errors.
 
+For a missing file: (try (fs.read path) (catch e (if (errors.is e fs.not-found) "" (error e)))).
+Check (help "fs") for file access. Stream big files with (csv.reduce path f initial)
+or (fs.reduce-lines path f initial). f takes accumulator and row or line.
+CSV rows include the header and contain strings. See (examples "workspace").
+
 If (help) includes fs.read, use (run "script.mz") for shared scope or
 (define lib (import "lib.mz")) for a cached module. A module returns
 its final value, often a map of functions.

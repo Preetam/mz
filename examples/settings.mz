@@ -1,0 +1,13 @@
+; Missing settings are normal on first run. A denied read is a host
+; configuration problem. Preserve the cause so callers can still match it.
+(define read-settings
+  (lambda (path)
+    (try (fs.read path)
+      (catch err
+        (if (errors.is err fs.not-found)
+          "{}"
+          (error (errors.wrap err (str "cannot read " path))))))))
+
+; Parse outside the handler so corrupt JSON never falls back to defaults.
+(define settings (json.parse (read-settings "/data/settings.json")))
+(merge {"enabled" true "limit" 10} settings)

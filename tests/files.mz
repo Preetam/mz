@@ -1,0 +1,20 @@
+; CSV round trip with delimiters, quotes, empty fields and an embedded newline.
+(define rows [["id" "note"] ["01" "a, b"] ["02" "he said \"yes\""] ["03" "a\nb"] ["04" ""]])
+(assert (= rows (csv.parse (csv.stringify rows))))
+(assert (= (csv.parse (csv.stringify [[""] ["x"] [""]])) [[""] ["x"] [""]]))
+(fs.write "in/table.csv" (csv.stringify rows))
+(assert (= (csv.reduce "in/table.csv" append []) rows))
+(assert (try (do (csv.reduce "missing" append []) false) (catch e (errors.is e fs.not-found))))
+(assert (try (do (csv.parse "x,y\nonly-one\n") false) (catch e true)))
+(assert (try (do (csv.stringify [["a"] ["b" "c"]]) false) (catch e true)))
+
+; Persist a JSON-lines journal. A corrupt entry must not hide later events.
+(fs.append "events/history" "{\"n\":5}\r\ninvalid\n")
+(fs.append "events/history" "{\"n\":7}")
+(define read-event
+  (lambda (sum line)
+    (try (+ sum (get (json.parse line) "n")) (catch e sum))))
+(assert (= (fs.reduce-lines "events/history" read-event 0) 12))
+(define bad-row (errors.new "bad row"))
+(assert (try (fs.reduce-lines "events/history" (lambda (a line) (error bad-row)) nil)
+             (catch e (errors.is e bad-row))))

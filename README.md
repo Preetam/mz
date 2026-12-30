@@ -57,11 +57,12 @@ Run `(examples)` to list the bundled programs. `(examples "analysis")`
 returns source text without executing it. A host can use `mz.Examples()`
 to get a copy of the same name-to-source map for its tool description.
 The workspace and scripts examples require a writable workspace.
-The binary includes all eight programs and needs no access to the checkout.
+The CLI bundles the programs. The [CSV report](#processing-large-files) needs input files.
 
 | Example | What it teaches |
 | --- | --- |
-| [workspace](examples/workspace.mz) | Handle missing input and save a JSON summary |
+| [settings](examples/settings.mz) | Recover from a missing file and preserve permission and JSON errors |
+| [workspace](examples/workspace.mz) | Stream CSV exports into a report with separate read and write grants |
 | [scripts](examples/scripts.mz) | Load a module and run a script in the caller’s scope |
 | [analysis](examples/analysis.mz) | Parse JSON, summarize rows and rank results |
 | [functions](examples/functions.mz) | Capture bounds in a closure and check results with an assertion |
@@ -99,7 +100,8 @@ Reading the entry script with `mz run` grants no additional file access.
 Directory mounts use Go's `os.Root` to prevent paths or symlinks escaping a
 grant. Use dedicated directories of regular files. Avoid devices, sensitive
 hard links, bind mounts and directories writable by untrusted processes.
-Writes replace file contents directly. Create parent directories first.
+Writes replace file contents directly. Writes and appends create missing
+parents inside the grant. The mount itself must already exist.
 
 ## Workspaces and modules
 
@@ -141,14 +143,60 @@ are implicit. Workspace operations handle UTF-8 text.
 * Nested execution shares the caller's cancellation, step, depth and output
   limits. Each source file is subject to MaxSource. `fs.read` uses MaxString.
 
-## Errors and cleanup
+### Processing large files
+
+`fs.read` returns one string (1 MiB by default). Use `csv.reduce` for large
+CSV files and `fs.reduce-lines` for logs or JSON Lines. Both call
+`(f accumulator record)` in file order. Only the accumulator needs to survive
+between calls. Keep it small. Building a list with repeated `append` copies
+the entire list each time.
+
+Try the [report](examples/workspace.mz) from the checkout using fresh input
+and output directories.
+
+```sh
+mkdir -p data reports
+printf 'region,cents\nEast,25\n"West, US",40\n' > data/jan.csv
+printf 'region,cents\nEast,-2\n' > data/feb.csv
+go run ./cmd/mz run --allow-read=data --allow-write=reports examples/workspace.mz
+cat reports/sales/summary.json
+# {"East":23,"West, US":40}
+```
+
+The report validates each header, uses integer cents and writes once after
+all inputs pass. A bad amount gives the filename and record number. Previous
+writes survive later failures. File replacement is not atomic.
 
 ```lisp
-(try (json.parse (fs.read "config.json"))
-  (catch err
-    (if (errors.is err fs.not-found)
-      {}
-      (error err))))
+; Count failed requests without building a list of events.
+(fs.reduce-lines "/data/events.jsonl"
+  (lambda (n line)
+    (if (>= (get (json.parse line) "status") 500) (+ n 1) n))
+  0)
+```
+
+Streaming keeps the per-string and per-collection limits. Total work still
+counts. For larger jobs, set `--max-steps=50000000` after the CLI command or
+set `Config.MaxSteps`. Use `--max-string=N` or `Config.MaxString` for wider
+records. N is in bytes. See [data processing limits](docs/stdlib.md).
+
+Both supplied backends support streaming and `(fs.append path text)`.
+Custom workspaces opt in with `mz.WorkspaceOpener` and `mz.WorkspaceAppender`.
+Enforce the same grants in Open and Append as in Read and Write, including
+when embedding an existing backend. Check `(help "fs")` and `(help "csv")`
+for available operations. The host can still deny individual paths.
+
+## Errors and cleanup
+
+Run [settings.mz](examples/settings.mz) with `go run ./cmd/mz run --allow-read=data examples/settings.mz`.
+Only a missing settings file selects defaults.
+
+
+```lisp
+(json.parse
+  (try (fs.read "/data/settings.json")
+    (catch err
+      (if (errors.is err fs.not-found) "{}" (error err)))))
 ```
 
 The catch body runs in a child scope only on failure. A normal false or nil
@@ -302,7 +350,8 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | Strings | `strings.split` `strings.join` `strings.trim` `strings.lower` `strings.upper` `strings.replace` `strings.slice` `strings.repeat` `strings.fields` `strings.lines` |
 | String matching | `strings.starts-with` `strings.ends-with` `strings.trim-prefix` `strings.trim-suffix` `strings.index-of` |
 | Errors | `errors.new` `errors.is` `errors.wrap` `errors.unwrap` |
-| Workspace (optional) | `fs.list` `fs.read` `fs.write` `fs.remove` |
+| CSV | `csv.parse` `csv.stringify` |
+| Workspace (optional) | `fs.list` `fs.read` `fs.write` `fs.remove` `fs.append` `fs.reduce-lines` `csv.reduce` |
 | Resources | `session.resources` `resource.close` |
 | Diagnostics | `session.vars` `help` `examples` `source` `print` `assert` `error` |
 
