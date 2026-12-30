@@ -61,8 +61,11 @@ is checked by `go test ./...`.
   the arguments shown by `help`. Handlers validate their own argument count
   and types, so variadic functions work too.
 * `Result.Value` and handler arguments use nil, bool, int64, float64, string,
-  `[]any`, `map[string]any`, and opaque `mz.Resource` handles. Functions display as `<function>`.
+  `time.Time`, `time.Duration`, `[]any`, `map[string]any`, and opaque `mz.Resource` handles. Functions display as `<function>`.
   Use `rt.Format(ctx, value)` for CLI-style display. JSON encoding excludes functions, handles and errors.
+* Time values preserve their location and discard monotonic readings on import.
+  Use RFC 3339 representable times. Mazaa's `json.stringify` emits duration
+  strings. Go's `encoding/json` marshals a raw `time.Duration` as a number.
 * Lists and maps are deep-copied at the host boundary. Handlers can return
   nested slices, arrays, string-keyed maps, ordinary numeric types and
   json.Number. Integers outside int64 use `*big.Int` (up to 4096 bits), copied

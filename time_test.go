@@ -1,6 +1,7 @@
 package mz
 
 import (
+	"context"
 	"testing"
 	"time"
 	_ "time/tzdata" // Keep named-zone tests portable without adding data to the runtime.
@@ -16,31 +17,35 @@ func TestCalendarAndClock(t *testing.T) {
 	defer s.Close()
 	delete(zones, "NY")
 	for src, want := range map[string]string{
-		`(-> "Mar 8 2025 12:00" (time.parse "Jan 2 2006 15:04" "NY") (time.add-date 0 0 1 "NY"))`: "2025-03-09T12:00:00-04:00",
-		`(time.add "2025-03-08T12:00:00-05:00" (time.duration "24h") "NY")`:                       "2025-03-09T13:00:00-04:00",
-		`(time.add-date "2024-01-31" 0 1 0)`:                                                      "2024-03-02",
-		`(time.add-date "2024-02-29" 1 0 0)`:                                                      "2025-03-01",
-		`(time.add "1970-01-01T00:00:00Z" -1)`:                                                    "1969-12-31T23:59:59.999999999Z",
-		`(time.sub "2025-01-01T01:00:00+01:00" "2025-01-01T00:00:00Z")`:                           "0",
-		`(/ (time.sub "12:30" "09:00") (time.duration "1h"))`:                                     "3.5",
-		`(time.unix "1969-12-31T23:59:59.9Z")`:                                                    "-1",
-		`(-> 1700000000 (time.from-unix) (time.unix))`:                                            "1700000000",
-		`(time.duration "-1h30m")`:                                                                "-5400000000000",
-		`(time.add-date "2024-02-28" 0 0 1)`:                                                      "2024-02-29",
-		`(time.add-date "2024-03-01" 0 0 -1)`:                                                     "2024-02-29",
-		`(time.days-between "2024-03-01" "2024-02-28")`:                                           "-2",
-		`(time.days-between "2025-03-09T00:00:00-05:00" "2025-03-10T00:00:00-04:00")`:             "1",
-		`(time.sub "2025-03-10T00:00:00-04:00" "2025-03-09T00:00:00-05:00")`:                      "82800000000000",
-		`(time.days-between "2025-03-09T04:30:00Z" "2025-03-09T05:30:00Z" "NY")`:                  "1",
-		`(time.format "2025-03-09T07:00:00Z" "15:04" "NY")`:                                       "03:00",
-		`(time.format "2024-02-29" "Monday")`:                                                     "Thursday",
-		`(time.format "14:30" "3:04 PM")`:                                                         "2:30 PM",
-		`(time.sub "00:00" "23:59")`:                                                              "-86340000000000",
-		`(time.sub "00:00:01" "00:00:00.25")`:                                                     "750000000",
+		`(-> "Mar 8 2025 12:00" (time.parse "Jan 2 2006 15:04" "NY") (time.add-date 0 0 1))`: "2025-03-09T12:00:00-04:00",
+		`(time.add "2025-03-08T12:00:00-05:00" (time.duration "24h") "NY")`:                  "2025-03-09T13:00:00-04:00",
+		`(time.add-date "2024-01-31" 0 1 0)`:                                                 "2024-03-02",
+		`(time.add-date "2024-02-29" 1 0 0)`:                                                 "2025-03-01",
+		`(time.add "1970-01-01T00:00:00Z" (time.duration "-1ns"))`:                           "1969-12-31T23:59:59.999999999Z",
+		`(time.sub "2025-01-01T01:00:00+01:00" "2025-01-01T00:00:00Z")`:                      "0s",
+		`(time.hours (time.sub "12:30" "09:00"))`:                                            "3.5",
+		`(time.unix "1969-12-31T23:59:59.9Z")`:                                               "-1",
+		`(-> 1700000000 (time.from-unix) (time.unix))`:                                       "1700000000",
+		`(time.duration "-1h30m")`:                                                           "-1h30m0s",
+		`(time.add-date "2024-02-28" 0 0 1)`:                                                 "2024-02-29",
+		`(time.add-date "2024-03-01" 0 0 -1)`:                                                "2024-02-29",
+		`(time.days-between "2024-03-01" "2024-02-28")`:                                      "-2",
+		`(time.days-between "2025-03-09T00:00:00-05:00" "2025-03-10T00:00:00-04:00")`:        "1",
+		`(time.sub "2025-03-10T00:00:00-04:00" "2025-03-09T00:00:00-05:00")`:                 "23h0m0s",
+		`(time.days-between "2025-03-09T04:30:00Z" "2025-03-09T05:30:00Z" "NY")`:             "1",
+		`(time.format "2025-03-09T07:00:00Z" "15:04" "NY")`:                                  "03:00",
+		`(time.format "2024-02-29" "Monday")`:                                                "Thursday",
+		`(time.format "14:30" "3:04 PM")`:                                                    "2:30 PM",
+		`(time.sub "00:00" "23:59")`:                                                         "-23h59m0s",
+		`(time.sub "00:00:01" "00:00:00.25")`:                                                "750ms",
 	} {
 		check(t, s, src, want)
 	}
 	for _, src := range []string{
+		`(time.add (time.from-unix 0) 3600)`,
+		`(+ (time.duration "1s") 1)`,
+		`(< (time.duration "1s") 1)`,
+		`(time.seconds 1)`,
 		`(time.sub "2400-01-01T00:00:00Z" "1900-01-01T00:00:00Z")`,
 		`(time.parse "Feb 30" "Jan 2")`,
 		`(time.from-unix 253402300800)`,
@@ -56,5 +61,40 @@ func TestCalendarAndClock(t *testing.T) {
 		if _, err := s.Eval(ctx, src); err == nil {
 			t.Errorf("accepted %s", src)
 		}
+	}
+}
+
+func TestNativeTimeValues(t *testing.T) {
+	rt := New(Config{})
+	epoch := time.Unix(0, 0).UTC()
+	if err := rt.Register("clock.echo t d", "Echo time values.", func(_ context.Context, args []any) (any, error) {
+		if len(args) != 2 || args[0] != epoch || args[1] != time.Minute {
+			t.Errorf("unexpected arguments %#v", args)
+		}
+		return []any{epoch, time.Minute}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := rt.NewSession()
+	defer s.Close()
+	r, err := s.Eval(ctx, `(define t (time.from-unix 0)) (define d (time.duration "1m")) (clock.echo t d)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.Value.([]any)
+	if got[0] != epoch || got[1] != time.Minute {
+		t.Fatalf("lost Go types %#v", got)
+	}
+	for src, want := range map[string]string{
+		`[(type t) (type d) (type (time.add t d)) (type (time.sub t t))]`: `["time","duration","time","duration"]`,
+		`(json.stringify [t d])`:                                                             `["1970-01-01T00:00:00Z","1m0s"]`,
+		`(map (json.parse (json.stringify [t d])) type)`:                                     `["string","string"]`,
+		`(= t (time.parse "1970-01-01T01:00:00+01:00"))`:                                     "true",
+		`(= [t d] [(time.parse (str t)) (time.duration (str d))])`:                           "true",
+		`[(= t (str t)) (= d 60000000000) (< t (time.add t d)) (> d (time.duration "59s"))]`: "[false,false,true,true]",
+		`(sort [d (time.duration "-1s")])`:                                                   `["-1s","1m0s"]`,
+		`[(time.minutes d) (time.seconds d)]`:                                                "[1,60]",
+	} {
+		check(t, s, src, want)
 	}
 }

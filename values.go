@@ -1,6 +1,7 @@
 package mz
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (ev *evaluator) function(value any) *procedure {
@@ -84,6 +86,10 @@ func (ev *evaluator) write(b *strings.Builder, s string) {
 func (ev *evaluator) render(v any, raw bool) string {
 	if raw {
 		switch x := v.(type) {
+		case time.Time:
+			return ev.str(x.Format(time.RFC3339Nano))
+		case time.Duration:
+			return ev.str(x.String())
 		case string:
 			return ev.str(x)
 		case nil:
@@ -98,6 +104,10 @@ func (ev *evaluator) render(v any, raw bool) string {
 	encode = func(v any, d int) {
 		ev.checkDepth(d)
 		switch x := v.(type) {
+		case time.Time:
+			put(strconv.Quote(x.Format(time.RFC3339Nano)))
+		case time.Duration:
+			put(strconv.Quote(x.String()))
 		case *big.Int:
 			ev.tick(len(x.Bits()))
 			put(x.String())
@@ -235,6 +245,16 @@ func numeric(v any) bool {
 
 func (ev *evaluator) compare(a, b any) int {
 	ev.tick(1)
+	switch x := a.(type) {
+	case time.Time:
+		y, ok := b.(time.Time)
+		if !ok {
+			ev.fail("cannot compare time with %s", typeName(b))
+		}
+		return x.Compare(y)
+	case time.Duration:
+		return cmp.Compare(x, ev.durationValue(b))
+	}
 	if s, ok := a.(string); ok {
 		return strings.Compare(ev.str(s), ev.text(b))
 	}
@@ -274,6 +294,10 @@ func (ev *evaluator) compare(a, b any) int {
 
 func (ev *evaluator) equal(a, b any, d int) bool {
 	ev.checkDepth(d)
+	if x, ok := a.(time.Time); ok {
+		y, ok := b.(time.Time)
+		return ok && x.Equal(y)
+	}
 	if numeric(a) && numeric(b) {
 		return ev.compare(a, b) == 0
 	}

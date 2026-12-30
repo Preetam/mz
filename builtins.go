@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A negative maximum accepts any number of arguments above the minimum.
@@ -51,6 +52,10 @@ func typeName(x any) string {
 		return "nil"
 	case bool:
 		return "boolean"
+	case time.Time:
+		return "time"
+	case time.Duration:
+		return "duration"
 	case int64, *big.Int:
 		return "integer"
 	case float64:

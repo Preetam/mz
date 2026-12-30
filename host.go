@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"time"
 	"unicode/utf8"
 )
 
@@ -80,7 +81,10 @@ func (ev *evaluator) convert(v any, dir direction, depth int) any {
 			ev.fail("cannot import a function from Go")
 		}
 		return v
-	case nil, bool, int64:
+	case time.Time:
+		// Keep the location, but remove the process-local monotonic reading.
+		return ev.checkedTime(x.Round(0))
+	case nil, bool, int64, time.Duration:
 		return v
 	case float64:
 		return ev.finite(x)

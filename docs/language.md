@@ -28,7 +28,7 @@ exponents. Other tokens denote symbols. Binding names match
 numeric tokens and special forms. Names are case sensitive.
 
 `type` returns one of `nil`, `boolean`, `integer`, `float`, `string`, `list`,
-`map`, `function`, `error` or `resource`. Only nil and false are falsey.
+`map`, `time`, `duration`, `function`, `error` or `resource`. Only nil and false are falsey.
 An empty string, empty collection and zero are all truthy.
 
 ## Evaluation and binding
@@ -104,14 +104,20 @@ by UTF-8 byte order without normalization. Lists compare element by element
 in order. Maps compare by keys and recursively equal values, independently
 of insertion order. Functions and handles compare by identity. Use
 `errors.is` for error matching across wrappers. Other distinct types compare
-unequal. Ordering requires two numbers or two strings.
+unequal. Ordering accepts pairs of numbers, strings, times or durations.
+Times compare by instant, durations by elapsed length.
 
 ## Dates and times
 
 Use ISO dates (`YYYY-MM-DD`), RFC 3339 timestamps with Z or a numeric
 offset, and 24-hour clocks (`HH:MM` or `HH:MM:SS` with optional fractional
-seconds). Durations are signed int64 nanoseconds. All values can pass
-through JSON.
+seconds). The `time` and `duration` types are immutable. Numeric operators
+reject both. `time.parse` and `time.from-unix` return times. `time.duration`
+and `time.sub` return durations. `time.add` requires a duration.
+
+`json.stringify` writes RFC 3339 and Go duration strings. `json.parse`
+leaves them as strings. Use `time.parse` without a layout to recover an
+RFC 3339 instant and `time.duration` to recover a duration.
 
 ### Parse and format
 
@@ -138,17 +144,16 @@ Unix conversions use whole seconds, rounding down. Years must fit 0000–9999.
 (define start "2025-03-09T00:00:00-05:00")
 (define end   "2025-03-10T00:00:00-04:00")
 (time.days-between start end)                     ; 1
-(/ (time.sub end start) (time.duration "1h"))     ; 23
-(div (time.sub "12:30" "09:00") (time.duration "1m"))  ; 210
+(time.hours (time.sub end start))     ; 23
+(time.minutes (time.sub "12:30" "09:00"))  ; 210
 (time.add start (time.sub end start))             ; "2025-03-09T23:00:00-05:00"
 ```
 
 `time.sub` subtracts its second argument from its first, like `-`.
 Two clocks share the same date. Use timestamps to cross midnight.
-Durations use Go units from ns through h. Differences outside the signed
-64-bit range (about 292 years) fail. `time.add` preserves the timestamp's
-offset unless you supply a zone. Two strings can represent the same
-instant with different offsets. Test for a zero difference to compare instants.
+Durations use Go units from ns through h. Differences beyond the Go
+duration range (about 292 years) fail. `time.hours`, `time.minutes` and
+`time.seconds` return fractional values as floats.
 
 ### Calendar time
 
@@ -158,6 +163,7 @@ instant with different offsets. Test for a zero difference to compare instants.
 ```
 
 `time.add-date` applies signed years, months and days using Go's AddDate.
+Date-only strings yield date-only strings. Timestamp inputs yield times.
 February 31 normalizes into March. Component limits are 10,000 years,
 120,000 months and 3,660,000 days. `time.days-between start end` counts
 calendar days from start to end, ignoring time of day.
@@ -168,8 +174,9 @@ UTC is built in. Hosts supply named locations through `Config.TimeZones`
 and can register a clock if needed. An optional final zone on `time.parse`
 interprets local input. On `time.format`, `time.add`, `time.add-date` and
 `time.days-between` it projects timestamps into that zone. Dates and clocks
-keep their written values. Timestamps store an offset only. Supply the
-zone again for each operation that depends on daylight saving rules.
+keep their written values. Native times retain named locations through
+arithmetic. RFC 3339 strings retain only the offset. After a JSON round
+trip, supply the zone again for daylight saving rules.
 Skipped and repeated local times follow Go's time.Date behavior.
 
 With New York registered as "NY", adding a day preserves local noon
@@ -177,8 +184,8 @@ across the spring transition.
 
 ```lisp
 (define noon (time.parse "2025-03-08 12:00" "2006-01-02 15:04" "NY"))
-(time.add-date noon 0 0 1 "NY")                ; "2025-03-09T12:00:00-04:00"
-(time.add noon (time.duration "24h") "NY")     ; "2025-03-09T13:00:00-04:00"
+(time.add-date noon 0 0 1)                ; "2025-03-09T12:00:00-04:00"
+(time.add noon (time.duration "24h"))     ; "2025-03-09T13:00:00-04:00"
 ```
 
 ## Collections and effects
