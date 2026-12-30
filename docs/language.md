@@ -93,6 +93,11 @@ Results over 4096 bits fail with a limit error. JSON preserves integer tokens. T
 to float64. `/` always uses float64. Non-finite results and division by zero
 fail.
 
+Built-ins requiring integers accept whole floats such as 2.0 within
+the same range. Fractional inputs require explicit rounding.
+`math.floor`, `math.ceil` and `math.round` return integers, with ties
+rounded away from zero by `math.round`.
+
 `div` and `%` require integers. The quotient truncates toward zero. A nonzero
 remainder has the dividend's sign. The quotient of minimum int64 and -1 is 2^63. For example, `(div -7 2)` returns -3
 and `(% -7 2)` returns -1.
@@ -154,7 +159,10 @@ Unix conversions use whole seconds, rounding down. Years must fit 0000–9999.
 ```
 
 `time.sub` subtracts its second argument from its first, like `-`.
-Two clocks share the same date. Use timestamps to cross midnight.
+Two clocks share the same date. Adding nanoseconds to a clock returns
+a clock with seconds and fractional seconds when needed. Use timestamps
+to cross midnight or change zones. `time.format-duration` accepts fractional
+nanoseconds for display, rounding ties away from zero.
 Durations use Go units from ns through h. Differences beyond the Go
 duration range (about 292 years) fail. The helpers `time.hours`, `time.minutes`,
 `time.seconds`, `time.milliseconds` and `time.microseconds` convert int64
@@ -174,6 +182,9 @@ exact calculations. Use `div` for whole units.
 (time.add-date "2024-02-28" 0 0 1)  ; "2024-02-29"
 (time.add-date "2024-01-31" 0 1 0)  ; "2024-03-02"
 ```
+
+`time.weekday` returns an English name such as "Thursday" for a date
+or timestamp, optionally projected into a supplied zone.
 
 `time.add-date` applies signed years, months and days using Go's AddDate.
 Date-only strings yield date-only strings. Timestamp inputs yield times.
@@ -203,7 +214,8 @@ across the spring transition.
 
 ## Collections and effects
 
-Collections are immutable. Indexes are zero-based. Missing fields and
+Collections are immutable. `(list a b)` builds `[a b]`. Pass `list` to
+`map` to wrap each element in a singleton list. Indexes are zero-based. Missing fields and
 out-of-range reads return nil. Invalid key types fail. List updates require
 an existing index. Map updates may add keys. Strings count Unicode code
 points. `range` and `strings.slice` exclude their end.

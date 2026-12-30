@@ -5,8 +5,8 @@ are falsey. Semicolons start line comments.
 Write lists as [a b] and maps as {"key" value}, without commas or colons.
 Bindings in one let cannot see each other, so nest let or use define.
 Common names are (count xs), (sum xs), (mean xs), (math.round x),
-(math.floor x) and (math.ceil x). Names from other Lisps, such as list,
-let*, length, apply and floor, are not defined.
+(math.floor x) and (math.ceil x). These rounding functions return integers.
+Use (map xs list) to wrap each item in a list. Use nested let instead of let*.
 
 ```lisp
 (define rows [{"name" "A" "score" 42} {"name" "B" "score" 81}])
@@ -26,7 +26,9 @@ Use (time.add-date "2024-02-28" 0 0 1) for years, months and days.
 (time.hours (time.sub "12:30" "09:00")). Durations are integer nanoseconds.
 Use (time.format-duration ns) for display. Add elapsed time with
 (time.add t (time.duration "1h30m")). Clocks share a day.
-Use RFC3339 timestamps across midnight. See (help "time").
+(time.add "19:25" (time.duration "2h47m")) returns "22:12".
+Use RFC3339 timestamps across midnight. (time.weekday "2024-02-29")
+returns "Thursday". See (help "time").
 
 Discover capabilities with (help), (help "strings"), (help "map"),
 (session.vars), (examples) and (examples "analysis"). Bind effectful

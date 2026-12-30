@@ -1,18 +1,22 @@
 package mz
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 var timeBuiltins = []builtin{
 	{"time.parse text [layout [zone]]", "Parse a time using RFC3339 or a Go layout. Missing zones default to UTC.", 1, 3, (*evaluator).readTime},
 	{"time.format value layout [zone]", "Format a date, timestamp or clock with a Go layout such as 2006-01-02.", 2, 3, (*evaluator).formatTime},
+	{"time.weekday value [zone]", "English weekday name for a date or timestamp.", 1, 2, (*evaluator).weekday},
 	{"time.duration text", "Parse a Go duration such as 1h30m or -250ms into integer nanoseconds.", 1, 1, (*evaluator).duration},
-	{"time.format-duration nanos", "Format integer nanoseconds as text such as 1h30m0s.", 1, 1, func(ev *evaluator, a []any) any { return ev.str(time.Duration(ev.integerArg(a, 0)).String()) }},
+	{"time.format-duration nanos", "Format nanoseconds as text, rounding to the nearest nanosecond.", 1, 1, (*evaluator).formatDuration},
 	{"time.hours nanos", "Convert nanoseconds to fractional hours.", 1, 1, durationUnit(time.Hour)},
 	{"time.minutes nanos", "Convert nanoseconds to fractional minutes.", 1, 1, durationUnit(time.Minute)},
 	{"time.seconds nanos", "Convert nanoseconds to fractional seconds.", 1, 1, durationUnit(time.Second)},
 	{"time.milliseconds nanos", "Convert nanoseconds to fractional milliseconds.", 1, 1, durationUnit(time.Millisecond)},
 	{"time.microseconds nanos", "Convert nanoseconds to fractional microseconds.", 1, 1, durationUnit(time.Microsecond)},
-	{"time.add timestamp nanos [zone]", "Add integer nanoseconds and return a time.", 2, 3, (*evaluator).addTime},
+	{"time.add value nanos [zone]", "Add integer nanoseconds to a timestamp or same-day clock.", 2, 3, (*evaluator).addTime},
 	{"time.sub end start", "Return end minus start in nanoseconds for two timestamps or two same-day clocks.", 2, 2, (*evaluator).subTime},
 	{"time.add-date value years months days [zone]", "Shift a date or timestamp by calendar units using Go AddDate normalization.", 4, 5, (*evaluator).addDate},
 	{"time.days-between start end [zone]", "Count signed calendar days from start to end, ignoring time of day.", 2, 3, (*evaluator).daysBetween},
@@ -141,6 +145,22 @@ func (ev *evaluator) duration(a []any) any {
 	return int64(d)
 }
 
+func (ev *evaluator) formatDuration(a []any) any {
+	n := a[0]
+	if f, ok := n.(float64); ok {
+		n = math.Round(f)
+	}
+	return ev.str(time.Duration(ev.integer(n)).String())
+}
+
+func (ev *evaluator) weekday(a []any) any {
+	t, k := ev.parseTime(a[0])
+	if k == clockOnly {
+		ev.fail("weekday requires a date or timestamp")
+	}
+	return ev.str(ev.inZone(t, k, a[1:]).Weekday().String())
+}
+
 func durationUnit(unit time.Duration) func(*evaluator, []any) any {
 	return func(ev *evaluator, a []any) any {
 		return float64(ev.integerArg(a, 0)) / float64(unit)
@@ -148,8 +168,25 @@ func durationUnit(unit time.Duration) func(*evaluator, []any) any {
 }
 
 func (ev *evaluator) addTime(a []any) any {
-	t := ev.instant(a[0]).Add(time.Duration(ev.integerArg(a, 1)))
-	return ev.checkedTime(ev.inZone(t, timestamp, a[2:]))
+	t, k := ev.parseTime(a[0])
+	if k == dateOnly {
+		ev.fail("use time.add-date for calendar dates")
+	}
+	end := t.Add(time.Duration(ev.integerArg(a, 1)))
+	if k == clockOnly {
+		if len(a) > 2 {
+			ev.fail("use a timestamp for time zone conversion")
+		}
+		if !end.Truncate(24 * time.Hour).Equal(t.Truncate(24 * time.Hour)) {
+			ev.fail("clock crosses midnight, use a timestamp")
+		}
+		layout := "15:04"
+		if end.Second() != 0 || end.Nanosecond() != 0 {
+			layout = "15:04:05.999999999"
+		}
+		return ev.str(end.Format(layout))
+	}
+	return ev.checkedTime(ev.inZone(end, timestamp, a[2:]))
 }
 
 func (ev *evaluator) subTime(a []any) any {

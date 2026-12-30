@@ -25,13 +25,16 @@ var numberBuiltins = []builtin{
 	{"math.clamp x lo hi", "Limit x to the inclusive bounds lo and hi.", 3, 3, (*evaluator).clamp},
 }
 
-// Integer operations never coerce a float, even when it is integral.
-func (ev *evaluator) integerArg(a []any, i int) int64 {
-	if isInteger(a[i]) {
-		return ev.integer(a[i])
+func (ev *evaluator) integerOperand(v any, i int) any {
+	n := exactInteger(v)
+	if !isInteger(n) {
+		ev.badArgument(i+1, "integer", v)
 	}
-	ev.badArgument(i+1, "integer", a[i])
-	return 0
+	return n
+}
+
+func (ev *evaluator) integerArg(a []any, i int) int64 {
+	return ev.integer(ev.integerOperand(a[i], i))
 }
 
 func division(remainder bool) func(*evaluator, []any) any {
@@ -40,15 +43,11 @@ func division(remainder bool) func(*evaluator, []any) any {
 		op = "%"
 	}
 	return func(ev *evaluator, a []any) any {
-		for i, x := range a {
-			if !isInteger(x) {
-				ev.badArgument(i+1, "integer", x)
-			}
-		}
-		if a[1] == int64(0) {
+		x, y := ev.integerOperand(a[0], 0), ev.integerOperand(a[1], 1)
+		if y == int64(0) {
 			ev.fail("division by zero")
 		}
-		return ev.integerOp(op, a[0], a[1])
+		return ev.integerOp(op, x, y)
 	}
 }
 
@@ -59,7 +58,7 @@ func rounding(round func(float64) float64) func(*evaluator, []any) any {
 		if isInteger(args[0]) {
 			return args[0]
 		}
-		return round(ev.real(args[0]))
+		return exactInteger(round(ev.real(args[0])))
 	}
 }
 

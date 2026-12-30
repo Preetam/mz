@@ -2,6 +2,7 @@ package mz
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata" // Keep named-zone tests portable without adding data to the runtime.
@@ -98,5 +99,37 @@ func TestNativeTimeValues(t *testing.T) {
 		`[(time.minutes d) (time.seconds d)]`:                                                "[1,60]",
 	} {
 		check(t, s, src, want)
+	}
+}
+
+func TestTimeComposition(t *testing.T) {
+	s := New(Config{}).NewSession()
+	defer s.Close()
+	for src, want := range map[string]string{
+		`(time.add-date "2026-12-29" 0 0 (math.ceil (/ 391 14)))`: "2027-01-26",
+		`(time.add-date "2026-01-01" 0 0 (/ 120 2))`:              "2026-03-02",
+		`(time.format-duration (/ (time.duration "1h52m") 1.4))`:  "1h20m0s",
+		`(time.format-duration -1.5)`:                             "-2ns",
+		`(time.weekday "2024-02-29")`:                             "Thursday",
+		`(time.weekday "2024-03-01T01:00:00+02:00" "UTC")`:        "Thursday",
+		`(time.add "19:25" (time.duration "2h47m"))`:              "22:12",
+		`(time.add "00:00" 1.0)`:                                  "00:00:00.000000001",
+		`(time.add "00:01" (time.duration "-1m"))`:                "00:00",
+		`(time.sub (time.add "12:00" -1) "12:00")`:                "-1",
+	} {
+		check(t, s, src, want)
+	}
+	for src, hint := range map[string]string{
+		`(time.add "23:59" (time.duration "1m"))`:  "timestamp",
+		`(time.add "00:00" -1)`:                    "timestamp",
+		`(time.add "12:00" (time.duration "24h"))`: "timestamp",
+		`(time.add-date "2026-01-01" 0 0 1.5)`:     "integer",
+		`(time.add "12:00" 1.5)`:                   "integer",
+		`(time.weekday "12:00")`:                   "date",
+		`(time.format-duration 1e20)`:              "int64",
+	} {
+		if _, err := s.Eval(ctx, src); err == nil || !strings.Contains(err.Error(), hint) {
+			t.Errorf("%s: expected %q, got %v", src, hint, err)
+		}
 	}
 }

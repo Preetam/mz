@@ -3,6 +3,10 @@ package mz
 import "slices"
 
 var listBuiltins = []builtin{
+	{"list values...", "Build a list from the arguments, as in (map xs list).", 0, -1, func(ev *evaluator, a []any) any {
+		ev.size(len(a))
+		return append([]any{}, a...)
+	}},
 	{"range [start] stop [step]", "Integers from start (default 0) up to exclusive stop. Default step 1.", 1, 3, (*evaluator).integerRange},
 	{"concat lists...", "Concatenate lists.", 0, -1, (*evaluator).concat},
 	{"take xs n", "First n elements.", 2, 2, (*evaluator).take},

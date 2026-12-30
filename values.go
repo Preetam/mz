@@ -44,6 +44,7 @@ func (ev *evaluator) object(v any) map[string]any {
 }
 
 func (ev *evaluator) integer(v any) int64 {
+	v = exactInteger(v)
 	if _, large := v.(*big.Int); large {
 		ev.fail("expected integer fitting int64")
 	}

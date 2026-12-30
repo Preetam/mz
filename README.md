@@ -282,14 +282,14 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | --- | --- |
 | Numbers | `+` `-` `*` `/` `div` `%` `abs` `min` `max` `sum` `mean` `square` |
 | Bits | `bits.and` `bits.or` `bits.xor` `bits.not` `bits.shift-left` `bits.shift-right` |
-| Time | `time.parse` `time.format` `time.duration` `time.format-duration` `time.hours` `time.minutes` `time.seconds` `time.milliseconds` `time.microseconds` `time.add` `time.sub` `time.add-date` `time.days-between` `time.unix` `time.from-unix` |
+| Time | `time.parse` `time.format` `time.weekday` `time.duration` `time.format-duration` `time.hours` `time.minutes` `time.seconds` `time.milliseconds` `time.microseconds` `time.add` `time.sub` `time.add-date` `time.days-between` `time.unix` `time.from-unix` |
 | Math | `math.floor` `math.ceil` `math.round` `math.sqrt` `math.pow` `math.log` `math.exp` `math.clamp` |
 | Functions | `identity` `compose` `complement` |
 | Predicates | `empty?` `=` `!=` `<` `>` `<=` `>=` `not` |
 | Conversion | `type` `str` `number` `json.parse` `json.stringify` |
 | Access | `count` `get` `set` `get-in` `set-in` `contains` |
 | Maps | `keys` `values` `merge` `entries` `from-entries` `select-keys` `omit` `map-values` `frequencies` |
-| Lists | `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
+| Lists | `list` `first` `last` `append` `reverse` `flatten` `zip` `chunk` `take` `drop` `concat` `range` |
 | Transformations | `map` `filter` `reduce` `find` `sort` `sort-by` `group-by` `pluck` `unique` `any` `all` |
 | Strings | `strings.split` `strings.join` `strings.trim` `strings.lower` `strings.upper` `strings.replace` `strings.slice` `strings.repeat` `strings.fields` `strings.lines` |
 | String matching | `strings.starts-with` `strings.ends-with` `strings.trim-prefix` `strings.trim-suffix` `strings.index-of` |
@@ -382,7 +382,7 @@ indexes, and may add a final map key. An empty path refers to the root.
 - `strings.fields` splits on runs of Unicode whitespace. `strings.lines` recognizes LF and
   CRLF and preserves interior blank lines. `strings.index-of` returns a code point
   index or nil. `strings.repeat` takes a nonnegative integer.
-- `math.floor`, `math.ceil` and `math.round` preserve the input numeric type. Ties round
+- `math.floor`, `math.ceil` and `math.round` return integers. Ties round
   away from zero. `math.clamp` uses inclusive bounds. `math.sqrt`, `math.pow`, `math.log`
   (natural logarithm) and `math.exp` use float64 and reject non-finite results.
 
