@@ -248,7 +248,10 @@ func (ev *evaluator) weekday(a []any) any {
 
 func durationUnit(unit time.Duration) func(*evaluator, []any) any {
 	return func(ev *evaluator, a []any) any {
-		return float64(ev.integerArg(a, 0)) / float64(unit)
+		if !numeric(a[0]) {
+			ev.badArgument(1, "number", a[0])
+		}
+		return ev.real(a[0]) / float64(unit)
 	}
 }
 
