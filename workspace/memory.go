@@ -48,17 +48,25 @@ type handle struct {
 	output *strings.Builder
 }
 
-func (f *handle) Stat() (fs.FileInfo, error) { return f.meta, nil }
-func (f *handle) Close() error               { return nil }
+func (f *handle) Stat() (fs.FileInfo, error) {
+	meta := f.meta
+	if f.output != nil {
+		f.owner.mu.RLock()
+		meta.size = int64(f.output.Len())
+		f.owner.mu.RUnlock()
+	}
+	return meta, nil
+}
+
+func (f *handle) Close() error { return nil }
+
 func (f *handle) Write(p []byte) (int, error) {
 	if f.output == nil {
 		return 0, fs.ErrPermission
 	}
 	f.owner.mu.Lock()
 	defer f.owner.mu.Unlock()
-	n, err := f.output.Write(p)
-	f.meta.size = int64(f.output.Len())
-	return n, err
+	return f.output.Write(p)
 }
 
 // Readers keep a fixed snapshot. Writers only append, so existing snapshots
@@ -73,47 +81,57 @@ func (m *Memory) Open(ctx context.Context, name string, flags int) (mz.File, err
 		return nil, fs.ErrInvalid
 	}
 	b := m.files[name]
-	f := &handle{Reader: strings.NewReader(""), meta: info{name: name}}
-	if b != nil {
-		f.meta.size = int64(b.Len())
-	}
-	if flags == os.O_RDONLY {
-		if b != nil {
-			f.Reset(b.String())
-			return f, nil
-		}
-		if !m.directory(name) {
+	switch flags {
+	case os.O_RDONLY:
+		if b == nil && !m.directory(name) {
 			return nil, fs.ErrNotExist
 		}
-		f.meta.dir = true
-		return f, nil
-	}
-	if flags != mz.CreateFile && flags != mz.AppendFile {
+		var text string
+		if b != nil {
+			text = b.String()
+		}
+		meta := info{name: name, size: int64(len(text)), dir: b == nil}
+		return &handle{Reader: strings.NewReader(text), meta: meta}, nil
+	case mz.CreateFile:
+		if b != nil {
+			return nil, fs.ErrExist
+		}
+	case mz.AppendFile:
+		// Reuse the existing builder when present.
+	default:
 		return nil, fs.ErrInvalid
 	}
-	if b != nil && flags == mz.CreateFile {
-		return nil, fs.ErrExist
-	}
 	if b == nil {
-		if err := m.checkTarget(name); err != nil {
+		var err error
+		b, err = m.create(name)
+		if err != nil {
 			return nil, err
 		}
-		if m.files == nil {
-			m.files = make(map[string]*strings.Builder)
-		}
-		b = new(strings.Builder)
-		m.files[name] = b
 	}
-	f.owner, f.output = m, b
-	return f, nil
+	return &handle{Reader: strings.NewReader(""), meta: info{name: name}, owner: m, output: b}, nil
+}
+
+// The caller holds m.mu. Always allocate a fresh builder on replacement
+// so readers and open append handles keep their original file.
+func (m *Memory) create(name string) (*strings.Builder, error) {
+	if err := m.checkTarget(name); err != nil {
+		return nil, err
+	}
+	if m.files == nil {
+		m.files = make(map[string]*strings.Builder)
+	}
+	b := new(strings.Builder)
+	m.files[name] = b
+	return b, nil
 }
 
 func (m *Memory) directory(name string) bool {
 	if name == "." {
 		return true
 	}
+	prefix := name + "/"
 	for f := range m.files {
-		if strings.HasPrefix(f, name+"/") {
+		if strings.HasPrefix(f, prefix) {
 			return true
 		}
 	}
@@ -157,15 +175,11 @@ func (m *Memory) Write(ctx context.Context, name, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := m.checkTarget(name); err != nil {
+	b, err := m.create(name)
+	if err != nil {
 		return err
 	}
-	if m.files == nil {
-		m.files = make(map[string]*strings.Builder)
-	}
-	b := new(strings.Builder)
 	b.WriteString(text)
-	m.files[name] = b
 	return nil
 }
 

@@ -15,40 +15,46 @@ import (
 	"github.com/Preetam/mz"
 )
 
+func eachBackend(t *testing.T, check func(*testing.T, mz.Workspace)) {
+	t.Helper()
+	t.Run("memory", func(t *testing.T) { check(t, &Memory{}) })
+	t.Run("directory", func(t *testing.T) {
+		root, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		check(t, Directory{Reader: root, Writer: root})
+	})
+}
+
 func TestBackends(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	for name, w := range map[string]mz.Workspace{"memory": &Memory{}, "disk": Directory{Reader: root, Writer: root}} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			for _, k := range []string{"x", "y"} {
-				if err := write(ctx, w, k, "hello"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := read(ctx, w, "x", 4); !errors.Is(err, mz.ErrWorkspaceLimit) {
+	eachBackend(t, func(t *testing.T, w mz.Workspace) {
+		ctx := t.Context()
+		for _, k := range []string{"x", "y"} {
+			if err := write(ctx, w, k, "hello"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := w.List(ctx, ".", 1); !errors.Is(err, mz.ErrWorkspaceLimit) {
-				t.Fatal(err)
-			}
-			if v, err := read(ctx, w, "x", 5); err != nil || v != "hello" {
-				t.Fatal(v, err)
-			}
-			if err := w.Remove(ctx, "y"); err != nil {
-				t.Fatal(err)
-			}
-			if names, err := w.List(ctx, ".", 2); err != nil || !slices.Equal(names, []string{"x"}) {
-				t.Fatal(names, err)
-			}
-			if _, err := read(ctx, w, "y", 5); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatal(err)
-			}
-		})
-	}
+		}
+		if _, err := read(ctx, w, "x", 4); !errors.Is(err, mz.ErrWorkspaceLimit) {
+			t.Fatal(err)
+		}
+		if _, err := w.List(ctx, ".", 1); !errors.Is(err, mz.ErrWorkspaceLimit) {
+			t.Fatal(err)
+		}
+		if v, err := read(ctx, w, "x", 5); err != nil || v != "hello" {
+			t.Fatal(v, err)
+		}
+		if err := w.Remove(ctx, "y"); err != nil {
+			t.Fatal(err)
+		}
+		if names, err := w.List(ctx, ".", 2); err != nil || !slices.Equal(names, []string{"x"}) {
+			t.Fatal(names, err)
+		}
+		if _, err := read(ctx, w, "y", 5); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestDirectoryIsolation(t *testing.T) {
@@ -99,24 +105,17 @@ func TestDirectoryIsolation(t *testing.T) {
 }
 
 func TestStreamingBackends(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	for name, w := range map[string]mz.Workspace{"disk": Directory{Reader: root, Writer: root}, "memory": &Memory{}} {
-		t.Run(name, func(t *testing.T) {
-			rt := mz.New(mz.Config{Workspace: w})
-			result, err := rt.Eval(t.Context(), `
+	eachBackend(t, func(t *testing.T, w mz.Workspace) {
+		rt := mz.New(mz.Config{Workspace: w})
+		result, err := rt.Eval(t.Context(), `
    (fs.append "logs/nested/events" "first\n")
    (fs.reduce-lines "logs/nested/events"
      (lambda (n line) (fs.append "logs/nested/events" "second\n") (+ n 1)) 0)
    (fs.read "logs/nested/events")`)
-			if err != nil || result.Value != "first\nsecond\n" {
-				t.Fatal(result, err)
-			}
-		})
-	}
+		if err != nil || result.Value != "first\nsecond\n" {
+			t.Fatal(result, err)
+		}
+	})
 }
 
 func write(ctx context.Context, w mz.Workspace, path, text string) error {
@@ -138,16 +137,10 @@ func read(ctx context.Context, w mz.Workspace, path string, n int) (string, erro
 }
 
 func TestWorkspaceOperations(t *testing.T) {
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	for name, w := range map[string]mz.Workspace{"memory": &Memory{}, "directory": Directory{Reader: root, Writer: root}} {
-		t.Run(name, func(t *testing.T) {
-			ctx := t.Context()
-			rt := mz.New(mz.Config{Workspace: w})
-			_, err := rt.Eval(ctx, `
+	eachBackend(t, func(t *testing.T, w mz.Workspace) {
+		ctx := t.Context()
+		rt := mz.New(mz.Config{Workspace: w})
+		_, err := rt.Eval(ctx, `
  (assert (not (fs.exists "missing")))
  (assert (try (fs.stat "missing") (catch e (errors.is e fs.not-exist))))
  (fs.write "notes/todo" "AB\nCD\n")
@@ -171,37 +164,43 @@ func TestWorkspaceOperations(t *testing.T) {
  (assert (= (fs.read-at "boundary" 32766 5) "aqq"))
  (fs.write "scripts/answer.mz" "(define answer 42)")
  `)
-			if err != nil {
-				t.Fatal(err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := mz.New(mz.Config{Workspace: w}).Eval(ctx, `(run "scripts/answer.mz") answer`)
+		if err != nil || result.Value != int64(42) {
+			t.Fatal(result, err)
+		}
+	})
+}
+
+func TestCopyBudget(t *testing.T) {
+	eachBackend(t, func(t *testing.T, w mz.Workspace) {
+		ctx := t.Context()
+		rt := mz.New(mz.Config{Workspace: w})
+		if _, err := rt.Eval(ctx, `(fs.write "log" "ABXY") (fs.write "source" (strings.repeat "b" 65536))`); err != nil {
+			t.Fatal(err)
+		}
+		// Leave room for one 32 KiB chunk, then exhaust the budget.
+		limited := mz.New(mz.Config{Workspace: w, MaxSteps: 4150, MaxString: 32})
+		_, err := limited.Eval(ctx, `(fs.copy "source" "log")`)
+		if err == nil || !strings.Contains(err.Error(), "step limit") {
+			t.Fatal(err)
+		}
+		result, err := rt.Eval(ctx, `(fs.read "log")`)
+		if err != nil || result.Value != "ABXY" {
+			t.Fatal(result, err)
+		}
+		names, err := w.List(ctx, ".", 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if strings.HasPrefix(name, ".mz-") {
+				t.Fatal(name)
 			}
-			result, err := mz.New(mz.Config{Workspace: w}).Eval(ctx, `(run "scripts/answer.mz") answer`)
-			if err != nil || result.Value != int64(42) {
-				t.Fatal(result, err)
-			}
-			// Leave room for one 32 KiB chunk, then exhaust the budget.
-			if _, err := rt.Eval(ctx, `(fs.append "boundary" (strings.repeat "b" 4096))`); err != nil {
-				t.Fatal(err)
-			}
-			limited := mz.New(mz.Config{Workspace: w, MaxSteps: 4150, MaxString: 32})
-			_, err = limited.Eval(ctx, `(fs.copy "boundary" "log")`)
-			if err == nil || !strings.Contains(err.Error(), "step limit") {
-				t.Fatal(err)
-			}
-			result, err = rt.Eval(ctx, `(fs.read "log")`)
-			if err != nil || result.Value != "ABXY" {
-				t.Fatal(result, err)
-			}
-			names, err := w.List(ctx, ".", 20)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range names {
-				if strings.HasPrefix(name, ".mz-") {
-					t.Fatal(name)
-				}
-			}
-		})
-	}
+		}
+	})
 }
 
 type failingRename struct{ mz.Workspace }

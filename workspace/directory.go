@@ -42,39 +42,25 @@ func resolve(ctx context.Context, root *os.Root, prefix, name string) (string, e
 
 // Open returns an ordinary *os.File. Only the three workspace modes are valid.
 func (d Directory) Open(ctx context.Context, name string, flags int) (mz.File, error) {
-	if flags == os.O_RDONLY {
-		if name == "." && d.ReadPrefix != "" && d.Reader != nil {
-			return d.Reader.Open(".")
-		}
-		p, err := resolve(ctx, d.Reader, d.ReadPrefix, name)
+	switch flags {
+	case os.O_RDONLY:
+		return d.openReader(ctx, name, false)
+	case mz.CreateFile, mz.AppendFile:
+		p, err := d.target(ctx, name)
 		if err != nil {
 			return nil, err
 		}
-		st, err := d.Reader.Stat(p)
-		if err != nil {
-			return nil, err
-		}
-		if !st.IsDir() && !st.Mode().IsRegular() {
-			return nil, fs.ErrInvalid
-		}
-		return d.Reader.Open(p)
-	}
-	if flags != mz.CreateFile && flags != mz.AppendFile {
+		return d.Writer.OpenFile(p, flags, 0600)
+	default:
 		return nil, fs.ErrInvalid
 	}
-	p, err := d.target(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return d.Writer.OpenFile(p, flags, 0600)
 }
 
-func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if name == "." && d.Reader != nil && d.ReadPrefix != "" {
-		return []string{d.ReadPrefix}, nil
+// Reject devices and pipes before opening them. Directory handles are used
+// for metadata and listing only.
+func (d Directory) openReader(ctx context.Context, name string, directoryOnly bool) (*os.File, error) {
+	if name == "." && d.ReadPrefix != "" {
+		name = d.ReadPrefix
 	}
 	p, err := resolve(ctx, d.Reader, d.ReadPrefix, name)
 	if err != nil {
@@ -84,10 +70,20 @@ func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]str
 	if err != nil {
 		return nil, err
 	}
-	if !st.IsDir() {
+	if !st.IsDir() && (directoryOnly || !st.Mode().IsRegular()) {
 		return nil, fs.ErrInvalid
 	}
-	f, err := d.Reader.Open(p)
+	return d.Reader.Open(p)
+}
+
+func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if name == "." && d.Reader != nil && d.ReadPrefix != "" {
+		return []string{d.ReadPrefix}, nil
+	}
+	f, err := d.openReader(ctx, name, true)
 	if err != nil {
 		return nil, err
 	}
