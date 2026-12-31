@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"io/fs"
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	"github.com/Preetam/mz"
 	"github.com/Preetam/mz/workspace"
@@ -32,24 +30,37 @@ func TestLargeCSV(t *testing.T) {
 
 type testStream struct {
 	mz.File
-	Reader   *strings.Reader
 	closed   bool
 	closeErr error
 }
 
-func (s *testStream) Read(p []byte) (int, error) { return s.Reader.Read(p) }
-func (s *testStream) Stat() (fs.FileInfo, error) {
-	return fs.Stat(fstest.MapFS{"input": {Data: make([]byte, s.Reader.Len())}}, "input")
+func (s *testStream) Close() error {
+	s.closed = true
+	return errors.Join(s.File.Close(), s.closeErr)
 }
-
-func (s *testStream) Close() error { s.closed = true; return s.closeErr }
 
 type streamWorkspace struct {
-	mz.Workspace
-	input *testStream
+	workspace.Memory
+	input testStream
 }
 
-func (w streamWorkspace) Open(context.Context, string, int) (mz.File, error) { return w.input, nil }
+func newStreamWorkspace(t *testing.T, text string) *streamWorkspace {
+	t.Helper()
+	w := new(streamWorkspace)
+	if err := w.Write(t.Context(), "input", text); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (w *streamWorkspace) Open(ctx context.Context, name string, flags int) (mz.File, error) {
+	f, err := w.Memory.Open(ctx, name, flags)
+	if err != nil {
+		return nil, err
+	}
+	w.input.File = f
+	return &w.input, nil
+}
 
 func TestStreamFailures(t *testing.T) {
 	for _, tc := range []struct {
@@ -67,16 +78,15 @@ func TestStreamFailures(t *testing.T) {
 		{"fs.reduce-lines", strings.Repeat("a\n", 500), "(lambda (n line) (+ n 1))", "step limit", true},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			stream := &testStream{Reader: strings.NewReader(tc.data)}
-			ws := streamWorkspace{&workspace.Memory{}, stream}
+			ws := newStreamWorkspace(t, tc.data)
 			rt := mz.New(mz.Config{Workspace: ws, MaxString: 64, MaxCollection: 16, MaxSteps: 500})
 			src := "(" + tc.op + " \"input\" " + tc.callback + " 0)"
 			if tc.limit {
 				src = "(try " + src + " (catch e nil))"
 			}
 			_, err := rt.Eval(t.Context(), src)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "input: record") || !stream.closed {
-				t.Fatalf("%s: %v, closed %t", src, err, stream.closed)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "input: record") || !ws.input.closed {
+				t.Fatalf("%s: %v, closed %t", src, err, ws.input.closed)
 			}
 		})
 	}
@@ -86,8 +96,9 @@ func TestStreamCleanup(t *testing.T) {
 	for _, cancelDuringRead := range []bool{true, false} {
 		ctx, cancel := context.WithCancel(t.Context())
 		closeErr := errors.New("close failed")
-		stream := &testStream{Reader: strings.NewReader("one\ntwo\n"), closeErr: closeErr}
-		rt := mz.New(mz.Config{Workspace: streamWorkspace{&workspace.Memory{}, stream}})
+		ws := newStreamWorkspace(t, "one\ntwo\n")
+		ws.input.closeErr = closeErr
+		rt := mz.New(mz.Config{Workspace: ws})
 		calls := 0
 		err := rt.Register("accept acc line", "Consume a line.", func(context.Context, []any) (any, error) {
 			calls++
@@ -101,7 +112,7 @@ func TestStreamCleanup(t *testing.T) {
 		}
 		_, err = rt.Eval(ctx, `(fs.reduce-lines "input" accept nil)`)
 		cancel()
-		if !stream.closed || !errors.Is(err, closeErr) || cancelDuringRead && (!errors.Is(err, context.Canceled) || calls != 1) {
+		if !ws.input.closed || !errors.Is(err, closeErr) || cancelDuringRead && (!errors.Is(err, context.Canceled) || calls != 1) {
 			t.Fatal(calls, err)
 		}
 	}
@@ -140,6 +151,15 @@ func TestWorkspaceDiscovery(t *testing.T) {
 	rt := mz.New(mz.Config{Workspace: &workspace.Memory{}})
 	_, err := rt.Eval(t.Context(), `(assert (contains csv "reduce")) (assert (contains (pluck (help "fs") "name") "fs.copy"))`)
 	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadAndCloseFailure(t *testing.T) {
+	ws := newStreamWorkspace(t, "invalid UTF-8: \xff")
+	ws.input.closeErr = errors.New("close failed")
+	_, err := mz.New(mz.Config{Workspace: ws}).Eval(t.Context(), `(fs.read "input")`)
+	if !errors.Is(err, ws.input.closeErr) || !strings.Contains(err.Error(), "invalid UTF-8") {
 		t.Fatal(err)
 	}
 }

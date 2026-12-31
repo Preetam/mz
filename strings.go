@@ -1,8 +1,8 @@
 package mz
 
 import (
+	"iter"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -59,61 +59,37 @@ func (ev *evaluator) repeatText(a []any) any {
 	return strings.Repeat(s, int(n))
 }
 
-func (ev *evaluator) fields(a []any) any {
-	s := ev.text(a[0])
-	count := 0
-	inField := false
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			inField = false
-		} else if !inField {
-			count++
-			inField = true
-		}
-	}
-	ev.size(count)
-	parts := strings.Fields(s)
-	out := make([]any, 0, count)
-	for _, part := range parts {
+// Collect directly from the iterator so the collection limit also bounds
+// temporary storage, even for a string with millions of separators.
+func (ev *evaluator) collectText(parts iter.Seq[string]) []any {
+	out := []any{}
+	for part := range parts {
+		ev.checkSize(len(out) + 1)
+		ev.tick(1)
 		out = append(out, part)
 	}
 	return out
+}
+
+func (ev *evaluator) fields(args []any) any {
+	return ev.collectText(strings.FieldsSeq(ev.text(args[0])))
 }
 
 func (ev *evaluator) lines(args []any) any {
-	text := ev.text(args[0])
-	n := strings.Count(text, "\n")
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		n++
-	}
-	ev.size(n)
-	out := make([]any, 0, n)
-	for text != "" {
-		line, rest, hasLF := strings.Cut(text, "\n")
-		if hasLF {
-			line = strings.TrimSuffix(line, "\r")
+	out := []any{}
+	for line := range strings.Lines(ev.text(args[0])) {
+		if body, ok := strings.CutSuffix(line, "\n"); ok {
+			line = strings.TrimSuffix(body, "\r")
 		}
+		ev.checkSize(len(out) + 1)
+		ev.tick(1)
 		out = append(out, line)
-		text = rest
 	}
 	return out
 }
 
-func (ev *evaluator) split(a []any) any {
-	s, sep := ev.text(a[0]), ev.text(a[1])
-	// Split on an empty separator produces one item per code point.
-	var n int
-	if sep == "" {
-		n = utf8.RuneCountInString(s)
-	} else {
-		n = strings.Count(s, sep) + 1
-	}
-	ev.size(n)
-	out := make([]any, 0, n)
-	for _, part := range strings.Split(s, sep) {
-		out = append(out, part)
-	}
-	return out
+func (ev *evaluator) split(args []any) any {
+	return ev.collectText(strings.SplitSeq(ev.text(args[0]), ev.text(args[1])))
 }
 
 func (ev *evaluator) join(a []any) any {

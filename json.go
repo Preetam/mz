@@ -36,9 +36,7 @@ func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
 	case json.Delim('['):
 		xs := []any{}
 		for dec.More() {
-			if len(xs) >= ev.MaxCollection {
-				ev.raise(limitError("collection limit exceeded"))
-			}
+			ev.checkSize(len(xs) + 1)
 			xs = append(xs, ev.decode(dec, depth+1))
 		}
 		token()
@@ -47,8 +45,8 @@ func (ev *evaluator) decode(dec *json.Decoder, depth int) any {
 		obj := map[string]any{}
 		for dec.More() {
 			key := ev.text(token())
-			if _, exists := obj[key]; !exists && len(obj) >= ev.MaxCollection {
-				ev.raise(limitError("collection limit exceeded"))
+			if _, exists := obj[key]; !exists {
+				ev.checkSize(len(obj) + 1)
 			}
 			obj[key] = ev.decode(dec, depth+1)
 		}

@@ -54,9 +54,7 @@ func (ev *evaluator) parseCSV(a []any) any {
 		if err != nil {
 			ev.raise(err)
 		}
-		if len(rows) >= ev.MaxCollection {
-			ev.raise(limitError("collection limit exceeded"))
-		}
+		ev.checkSize(len(rows) + 1)
 		rows = append(rows, row)
 	}
 }

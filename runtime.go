@@ -41,19 +41,6 @@ type Runtime struct {
 	funcs    map[string]*procedure
 }
 
-// ErrSessionClosed is returned by Eval after Close.
-var ErrSessionClosed = errors.New("session closed")
-
-// Session serializes evaluations in one persistent lexical environment.
-// Use separate sessions for independent conversations.
-type Session struct {
-	mu        sync.Mutex
-	rt        *Runtime
-	root      *environment
-	resources Resources
-	modules   map[string]any
-}
-
 type procedure struct {
 	description, signature string
 	source                 string
@@ -67,7 +54,7 @@ func New(c Config) *Runtime {
 	// Register copies the catalog before writing to it.
 	r := &Runtime{config: c.withDefaults(), funcs: standardLibrary, bindings: standardBindings}
 	if c.Workspace != nil {
-		r.installWorkspace()
+		r.funcs, r.bindings = workspaceLibrary()
 	}
 	return r
 }
@@ -129,27 +116,6 @@ func (r *Runtime) RegisterWithResources(signature, description string, handler R
 	return nil
 }
 
-// NewSession creates an isolated environment that shares registered functions.
-func (r *Runtime) NewSession() *Session {
-	return &Session{
-		rt:        r,
-		root:      newEnvironment(nil),
-		modules:   make(map[string]any),
-		resources: Resources{limit: r.config.MaxResources},
-	}
-}
-
-// Close waits for any evaluation and closes live resources in reverse order.
-// It attempts every cleanup and combines failures with errors.Join.
-// Repeated calls are safe. Eval returns an error after Close.
-func (s *Session) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.root = nil
-	s.modules = nil
-	return s.resources.closeAfter(0)
-}
-
 // Eval runs a program in a temporary session. It closes all resources before
 // returning, even handles contained in the result. Use NewSession to reuse them.
 func (r *Runtime) Eval(ctx context.Context, src string) (result Result, err error) {
@@ -160,34 +126,6 @@ func (r *Runtime) Eval(ctx context.Context, src string) (result Result, err erro
 		}
 	}()
 	return s.Eval(ctx, src)
-}
-
-// Eval executes a program under the session lock. Earlier definitions survive later errors.
-func (s *Session) Eval(ctx context.Context, src string) (Result, error) {
-	return s.EvalSource(ctx, "", src)
-}
-
-// EvalSource labels source with a virtual filename for diagnostics and
-// relative paths. The caller supplies the source. No file is opened here.
-func (s *Session) EvalSource(ctx context.Context, name, src string) (res Result, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.root == nil {
-		return res, ErrSessionClosed
-	}
-	ev := s.rt.newEvaluator(ctx)
-	ev.pos.file = name
-	ev.globals = s.root.values
-	ev.resources = &s.resources
-	ev.modules = s.modules
-	body, err := ev.parse(src)
-	if err != nil {
-		return Result{}, err
-	}
-	defer recoverEval(&err)
-	defer func() { res.Output = ev.out.String() }()
-	res.Value = ev.exportValue(ev.sequence(body, s.root))
-	return res, nil
 }
 
 // Format renders a result for display using the runtime's limits.

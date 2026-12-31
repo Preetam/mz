@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -41,43 +42,45 @@ const (
 // ErrWorkspaceLimit indicates that a read or listing exceeded its budget.
 var ErrWorkspaceLimit error = limitError("workspace limit exceeded")
 
-func (r *Runtime) installWorkspace() {
-	r.funcs = maps.Clone(r.funcs)
-	ops := []builtin{
-		{"fs.read path", "Read UTF-8 text up to MaxString bytes.", 1, 1, (*evaluator).readText},
-		{"fs.write path text", "Replace a file with text.", 2, 2, (*evaluator).writeText},
-		{"fs.append path text", "Append text verbatim, creating the file if absent.", 2, 2, (*evaluator).appendText},
-		{"fs.read-at path offset count", "Read up to count bytes of UTF-8 at a byte offset.", 3, 3, (*evaluator).readAt},
-		{"fs.write-at path offset text", "Overwrite bytes at offset in an existing file, preserving the remaining suffix.", 3, 3, (*evaluator).writeAt},
-		{"fs.stat path", "Return name, size in bytes and directory flag.", 1, 1, (*evaluator).fileStat},
-		{"fs.exists path", "Return false only for a missing path.", 1, 1, (*evaluator).fileExists},
-		{"fs.copy from to", "Stream a file to a replacement destination.", 2, 2, (*evaluator).copyFile},
-		{"fs.rename from to", "Move a file, replacing the destination.", 2, 2, func(ev *evaluator, a []any) any {
-			ev.rename(ev.filename(a[0]), ev.filename(a[1]))
-			return nil
-		}},
-		{"fs.remove path", "Remove a file.", 1, 1, func(ev *evaluator, a []any) any {
-			name := ev.filename(a[0])
-			ev.checkFile(ev.remove(ev.ctx, name))
-			return nil
-		}},
-		{"fs.list path", "List child names in sorted order.", 1, 1, func(ev *evaluator, a []any) any {
-			name := ev.filename(a[0])
-			names, err := workspaceCall("list", func() ([]string, error) { return ev.Workspace.List(ev.ctx, name, ev.MaxCollection) })
-			ev.checkFile(err)
-			out := ev.importValue(names).([]any)
-			slices.SortFunc(out, ev.compare)
-			return out
-		}},
-		{"fs.search path text", "Return one-based line numbers containing literal text.", 2, 2, (*evaluator).searchFile},
-		{"fs.replace path old new", "Replace all non-overlapping literal matches and return their count.", 3, 3, (*evaluator).replaceFile},
-		{"fs.lines path f", "Call (f line) for each UTF-8 line and return nil.", 2, 2, (*evaluator).eachLine},
-		{"fs.reduce-lines path f initial", "Stream UTF-8 lines through (f accumulator line), excluding LF or CRLF.", 3, 3, (*evaluator).reduceLines},
-		{"csv.reduce path f initial", "Stream CSV rows including the header through (f accumulator fields). Fields are strings.", 3, 3, (*evaluator).reduceCSV},
-	}
-	for _, b := range ops {
-		name, _, _ := strings.Cut(b.signature, " ")
-		p := &procedure{signature: b.signature, description: b.description, call: b.call}
+var workspaceBuiltins = []builtin{
+	{"fs.read path", "Read UTF-8 text up to MaxString bytes.", 1, 1, (*evaluator).readText},
+	{"fs.write path text", "Replace a file with text.", 2, 2, (*evaluator).writeText},
+	{"fs.append path text", "Append text verbatim, creating the file if absent.", 2, 2, (*evaluator).appendText},
+	{"fs.read-at path offset count", "Read up to count bytes of UTF-8 at a byte offset.", 3, 3, (*evaluator).readAt},
+	{"fs.write-at path offset text", "Overwrite bytes at offset in an existing file, preserving the remaining suffix.", 3, 3, (*evaluator).writeAt},
+	{"fs.stat path", "Return name, size in bytes and directory flag.", 1, 1, (*evaluator).fileStat},
+	{"fs.exists path", "Return false only for a missing path.", 1, 1, (*evaluator).fileExists},
+	{"fs.copy from to", "Stream a file to a replacement destination.", 2, 2, (*evaluator).copyFile},
+	{"fs.rename from to", "Move a file, replacing the destination.", 2, 2, func(ev *evaluator, a []any) any {
+		ev.checkFile(ev.rename(ev.filename(a[0]), ev.filename(a[1])))
+		return nil
+	}},
+	{"fs.remove path", "Remove a file.", 1, 1, func(ev *evaluator, a []any) any {
+		name := ev.filename(a[0])
+		ev.checkFile(ev.remove(ev.ctx, name))
+		return nil
+	}},
+	{"fs.list path", "List child names in sorted order.", 1, 1, func(ev *evaluator, a []any) any {
+		name := ev.filename(a[0])
+		names, err := workspaceCall("list", func() ([]string, error) { return ev.Workspace.List(ev.ctx, name, ev.MaxCollection) })
+		ev.checkFile(err)
+		out := ev.importValue(names).([]any)
+		slices.SortFunc(out, ev.compare)
+		return out
+	}},
+	{"fs.search path text", "Return one-based line numbers containing literal text.", 2, 2, (*evaluator).searchFile},
+	{"fs.replace path old new", "Replace all non-overlapping literal matches and return their count.", 3, 3, (*evaluator).replaceFile},
+	{"fs.lines path f", "Call (f line) for each UTF-8 line and return nil.", 2, 2, (*evaluator).eachLine},
+	{"fs.reduce-lines path f initial", "Stream UTF-8 lines through (f accumulator line), excluding LF or CRLF.", 3, 3, (*evaluator).reduceLines},
+	{"csv.reduce path f initial", "Stream CSV rows including the header through (f accumulator fields). Fields are strings.", 3, 3, (*evaluator).reduceCSV},
+}
+
+// Workspace procedures use the active evaluator's storage. Only immutable
+// definitions are shared across hosts, just like the standard library.
+var workspaceLibrary = sync.OnceValues(func() (map[string]*procedure, map[string]any) {
+	r := Runtime{funcs: maps.Clone(standardLibrary), bindings: standardBindings}
+	for _, b := range workspaceBuiltins {
+		name, p := b.procedure()
 		if err := r.bind(name, p); err != nil {
 			panic(err)
 		}
@@ -93,7 +96,8 @@ func (r *Runtime) installWorkspace() {
 			panic(err)
 		}
 	}
-}
+	return r.funcs, r.bindings
+})
 
 // Source positions stay with closures, so a module's relative paths keep
 // their original meaning when the closure is called in a later evaluation.
@@ -120,7 +124,7 @@ func (ev *evaluator) readText(a []any) any {
 
 func (ev *evaluator) readFile(name string, maxBytes int, hint string) string {
 	in := ev.input(name)
-	defer in.finish()
+	defer ev.finishFile(in.file)
 	if in.size > int64(maxBytes) {
 		ev.raise(fmt.Errorf("%s exceeds %d bytes: %w%s", name, maxBytes, ErrWorkspaceLimit, hint))
 	}

@@ -82,10 +82,15 @@ func (ev *evaluator) tick(n int) {
 	}
 }
 
-func (ev *evaluator) size(n int) {
+// checkSize bounds incremental growth when work is already charged per item.
+func (ev *evaluator) checkSize(n int) {
 	if n > ev.MaxCollection || n < 0 {
 		ev.raise(limitError("collection limit exceeded"))
 	}
+}
+
+func (ev *evaluator) size(n int) {
+	ev.checkSize(n)
 	ev.tick(n)
 }
 

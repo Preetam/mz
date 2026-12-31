@@ -275,9 +275,9 @@ func (ev *evaluator) addTime(a []any) any {
 }
 
 func (ev *evaluator) subTime(a []any) any {
-	end, k := ev.parseTime(a[0])
-	start, j := ev.parseTime(a[1])
-	if k != j || k == dateOnly {
+	end, endKind := ev.parseTime(a[0])
+	start, startKind := ev.parseTime(a[1])
+	if endKind != startKind || endKind == dateOnly {
 		ev.fail("expected two timestamps or two clock times")
 	}
 	d := end.Sub(start)

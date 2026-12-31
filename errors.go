@@ -24,6 +24,21 @@ func (e *errorValue) MarshalJSON() ([]byte, error) {
 	return nil, errors.New("cannot encode error as JSON")
 }
 
+// finishCleanup is called from a deferred function after recover. Keep the
+// original trace and expose both causes if evaluation and cleanup failed.
+func (ev *evaluator) finishCleanup(failure any, err error) {
+	if failure == nil {
+		if err != nil {
+			ev.raise(err)
+		}
+		return
+	}
+	if f, ok := failure.(evalFailure); ok && err != nil {
+		f.err.Cause = errors.Join(f.err.Cause, err)
+	}
+	panic(failure)
+}
+
 // RegisterError exposes a sentinel, for example fs.ErrNotExist as fs.not-found.
 func (r *Runtime) RegisterError(name string, err error) error {
 	if err == nil {
@@ -105,20 +120,13 @@ func (ev *evaluator) withResource(args []expression, env *environment) any {
 		ev.raise(err)
 	}
 	defer func() {
-		p := recover()
+		failure := recover()
+		var err error
 		// An explicit close in the body already invalidated every alias.
-		if i, err := ev.resources.index(h); err == nil {
-			closeErr := ev.resources.closeAt(i)
-			if closeErr != nil && p == nil {
-				ev.raise(closeErr)
-			}
-			if f, ok := p.(evalFailure); ok && closeErr != nil {
-				f.err.Cause = errors.Join(f.err.Cause, closeErr)
-			}
+		if i, openErr := ev.resources.index(h); openErr == nil {
+			err = ev.resources.closeAt(i)
 		}
-		if p != nil {
-			panic(p)
-		}
+		ev.finishCleanup(failure, err)
 	}()
 	local := newEnvironment(env)
 	local.values[name] = h

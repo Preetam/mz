@@ -18,7 +18,12 @@ func TestBuiltinCatalog(t *testing.T) {
 	if len(entries) != len(standardLibrary) {
 		t.Fatalf("%d definitions, %d discoverable functions", len(standardLibrary), len(entries))
 	}
-	for _, b := range builtins {
+	checkBuiltins(t, rt, builtins)
+}
+
+func checkBuiltins(t *testing.T, rt *Runtime, catalog []builtin) {
+	t.Helper()
+	for _, b := range catalog {
 		name, _, _ := strings.Cut(b.signature, " ")
 		if !validPath(name) || isSpecialForm(name) || b.run == nil || b.description == "" || b.minArgs < 0 || b.maxArgs < -1 || b.maxArgs >= 0 && b.maxArgs < b.minArgs {
 			t.Errorf("invalid builtin %q", b.signature)
@@ -29,6 +34,15 @@ func TestBuiltinCatalog(t *testing.T) {
 				t.Errorf("missing arity check for %s: %v", name, err)
 			}
 		}
+	}
+}
+
+func TestWorkspaceCatalog(t *testing.T) {
+	funcs, bindings := workspaceLibrary()
+	rt := &Runtime{config: Config{}.withDefaults(), funcs: funcs, bindings: bindings}
+	checkBuiltins(t, rt, workspaceBuiltins)
+	if _, ok := standardBindings["fs"]; ok {
+		t.Fatal("workspace leaked into standard bindings")
 	}
 }
 

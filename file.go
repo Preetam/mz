@@ -1,8 +1,6 @@
 package mz
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -10,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"strings"
 )
 
 // Guard just the host call. Interpreter failures must still unwind normally.
@@ -34,13 +31,10 @@ func (ev *evaluator) remove(ctx context.Context, name string) (err error) {
 	return ev.Workspace.Remove(ctx, name)
 }
 
-func (ev *evaluator) rename(from, to string) {
+func (ev *evaluator) rename(from, to string) (err error) {
 	ev.tick(1)
-	err := func() (err error) {
-		defer recoverHostPanic("workspace rename", &err)
-		return ev.Workspace.Rename(ev.ctx, from, to)
-	}()
-	ev.checkFile(err)
+	defer recoverHostPanic("workspace rename", &err)
+	return ev.Workspace.Rename(ev.ctx, from, to)
 }
 
 type metadata struct {
@@ -70,7 +64,7 @@ func (ev *evaluator) inspect(name string) (metadata, bool) {
 		return metadata{}, false
 	}
 	ev.checkFile(err)
-	defer stream{file: f, ev: ev}.finish()
+	defer ev.finishFile(f)
 	st, err := statFile(f)
 	ev.checkFile(err)
 	return st, true
@@ -97,18 +91,14 @@ func (ev *evaluator) input(name string) *stream {
 	if err != nil {
 		ev.fail("%s: %w", name, err)
 	}
-	in := stream{file: f, ev: ev}
 	st, err := statFile(f)
 	if err != nil || st.dir {
 		if err == nil {
 			err = fs.ErrInvalid
 		}
-		ev.raise(errors.Join(err, in.Close()))
+		ev.raise(errors.Join(err, closeFile(f)))
 	}
-	in.size = st.size
-	in.remaining = st.size
-	return &in
-
+	return &stream{file: f, ev: ev, size: st.size, remaining: st.size}
 }
 
 func (ev *evaluator) readAt(a []any) any {
@@ -120,7 +110,7 @@ func (ev *evaluator) readAt(a []any) any {
 		ev.raise(ErrWorkspaceLimit)
 	}
 	in := ev.input(name)
-	defer in.finish()
+	defer ev.finishFile(in.file)
 	if off >= in.size {
 		return ""
 	}
@@ -153,7 +143,7 @@ func (out outputFile) write(p []byte) {
 }
 
 func (ev *evaluator) emit(f File, write func(outputFile)) {
-	defer stream{file: f, ev: ev}.finish()
+	defer ev.finishFile(f)
 	write(outputFile{f, ev})
 }
 
@@ -170,7 +160,7 @@ func (ev *evaluator) save(name string, write func(outputFile)) {
 		}
 	}()
 	ev.emit(f, write)
-	ev.rename(tmp, name)
+	ev.checkFile(ev.rename(tmp, name))
 	published = true
 }
 
@@ -185,100 +175,5 @@ func (ev *evaluator) appendText(a []any) any {
 	f, err := ev.openFile(name, AppendFile)
 	ev.checkFile(err)
 	ev.emit(f, func(out outputFile) { out.write([]byte(text)) })
-	return nil
-}
-
-func (ev *evaluator) rewrite(from, to string, edit func(*stream, outputFile)) {
-	ev.save(to, func(out outputFile) {
-		in := ev.input(from)
-		defer in.finish()
-		edit(in, out)
-	})
-}
-
-func (ev *evaluator) copyFile(a []any) any {
-	ev.rewrite(ev.filename(a[0]), ev.filename(a[1]), func(in *stream, out outputFile) {
-		_, err := io.CopyN(out, in, in.size)
-		ev.checkFile(err)
-	})
-	return nil
-}
-
-func (ev *evaluator) writeAt(a []any) any {
-	name, off, text := ev.filename(a[0]), ev.integer(a[1]), ev.text(a[2])
-	ev.rewrite(name, name, func(in *stream, out outputFile) {
-		if off < 0 || off > in.size {
-			ev.raise(fs.ErrInvalid)
-		}
-		_, err := io.CopyN(out, in, off)
-		ev.checkFile(err)
-		skip := min(int64(len(text)), in.size-off)
-		ev.readUTF8(io.LimitReader(in, skip), name)
-		out.write([]byte(text))
-		_, err = io.CopyN(out, in, in.size-off-skip)
-		ev.checkFile(err)
-	})
-	return nil
-}
-
-// Retain only the possible prefix of a match across chunk boundaries.
-func (ev *evaluator) replaceFile(a []any) any {
-	name, old, replacement := ev.filename(a[0]), []byte(ev.text(a[1])), []byte(ev.text(a[2]))
-	if len(old) == 0 {
-		ev.fail("empty search text")
-	}
-	var count int64
-	ev.rewrite(name, name, func(in *stream, out outputFile) {
-		w := bufio.NewWriter(out)
-		write := func(p []byte) {
-			_, err := w.Write(p)
-			ev.checkFile(err)
-		}
-		buf := make([]byte, max(32768, 2*len(old)))
-		kept := 0
-		for in.remaining > 0 {
-			chunk := buf[kept:]
-			n, err := io.ReadFull(in, chunk[:min(int64(len(chunk)), in.remaining)])
-			ev.checkFile(err)
-			data := buf[:kept+n]
-			for {
-				before, after, found := bytes.Cut(data, old)
-				if !found {
-					break
-				}
-				write(before)
-				write(replacement)
-				count++
-				data = after
-			}
-			kept = 0
-			if in.remaining > 0 {
-				kept = min(len(data), len(old)-1)
-			}
-			write(data[:len(data)-kept])
-			copy(buf, data[len(data)-kept:])
-		}
-		ev.checkFile(w.Flush())
-	})
-	return count
-}
-
-func (ev *evaluator) searchFile(a []any) any {
-	query := ev.text(a[1])
-	matches := []any{}
-	ev.scanLines(ev.filename(a[0]), func(n int, line string) {
-		if strings.Contains(line, query) {
-			if len(matches) >= ev.MaxCollection {
-				ev.raise(limitError("collection limit exceeded"))
-			}
-			matches = append(matches, int64(n))
-		}
-	})
-	return matches
-}
-
-func (ev *evaluator) eachLine(a []any) any {
-	f := ev.function(a[1])
-	ev.scanLines(ev.filename(a[0]), func(_ int, line string) { ev.invoke(f, line) })
 	return nil
 }

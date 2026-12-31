@@ -122,3 +122,15 @@ func TestLoadDepth(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestWorkspaceIsolation(t *testing.T) {
+	first := mz.New(mz.Config{Workspace: &workspace.Memory{}})
+	second := mz.New(mz.Config{Workspace: &workspace.Memory{}})
+	if _, err := first.Eval(t.Context(), `(fs.write "note" "private")`); err != nil {
+		t.Fatal(err)
+	}
+	result, err := second.Eval(t.Context(), `(fs.exists "note")`)
+	if err != nil || result.Value != false {
+		t.Fatal(result, err)
+	}
+}

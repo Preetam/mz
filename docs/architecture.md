@@ -2,7 +2,7 @@
 
 ## Follow one call
 
-1. [Session.EvalSource](../runtime.go) locks one session and snapshots the
+1. [Session.EvalSource](../session.go) locks one session and snapshots the
    runtime catalog under a short read lock. Registering another capability
    copies the modified namespace path. A saved namespace map stays unchanged.
 2. [The reader](../parse.go) consumes the whole UTF-8 source and attaches

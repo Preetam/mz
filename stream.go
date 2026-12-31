@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -45,9 +46,13 @@ func (s *stream) Read(p []byte) (n int, err error) {
 	return n, err
 }
 
-func (s stream) Close() (err error) {
+func closeFile(f File) (err error) {
 	defer recoverHostPanic("workspace close", &err)
-	return s.file.Close()
+	return f.Close()
+}
+
+func (ev *evaluator) finishFile(f File) {
+	ev.finishCleanup(recover(), closeFile(f))
 }
 
 type nextRecord func() (any, error)
@@ -87,33 +92,19 @@ func (ev *evaluator) scanLines(name string, visit func(int, string)) {
 	ev.scan(name, ev.linesFrom, func(n int, row any) { visit(n, row.(string)) })
 }
 
-func (s stream) finish() {
-	failure := recover()
-	err := s.Close()
-	if failure != nil {
-		panic(failure)
-	}
-	s.ev.checkFile(err)
-}
-
 func (ev *evaluator) scan(name string, records func(io.Reader) nextRecord, visit func(int, any)) {
 	in := ev.input(name)
 	record := 1
 	defer func() {
 		failure := recover()
-		closeErr := in.Close()
-		if e, ok := failure.(evalFailure); ok {
-			e.err.Cause = fmt.Errorf("%s: record %d: %w", name, record, e.err.Cause)
-			if closeErr != nil {
-				e.err.Cause = errors.Join(e.err.Cause, closeErr)
-			}
+		if f, ok := failure.(evalFailure); ok {
+			f.err.Cause = fmt.Errorf("%s: record %d: %w", name, record, f.err.Cause)
 		}
-		if failure != nil {
-			panic(failure)
+		err := closeFile(in.file)
+		if err != nil {
+			err = fmt.Errorf("%s: %w", name, err)
 		}
-		if closeErr != nil {
-			ev.raise(fmt.Errorf("%s: %w", name, closeErr))
-		}
+		ev.finishCleanup(failure, err)
 	}()
 	next := records(in)
 	for ; ; record++ {
@@ -127,4 +118,22 @@ func (ev *evaluator) scan(name string, records func(io.Reader) nextRecord, visit
 		ev.tick(1)
 		visit(record, row)
 	}
+}
+
+func (ev *evaluator) searchFile(a []any) any {
+	query := ev.text(a[1])
+	matches := []any{}
+	ev.scanLines(ev.filename(a[0]), func(n int, line string) {
+		if strings.Contains(line, query) {
+			ev.checkSize(len(matches) + 1)
+			matches = append(matches, int64(n))
+		}
+	})
+	return matches
+}
+
+func (ev *evaluator) eachLine(a []any) any {
+	f := ev.function(a[1])
+	ev.scanLines(ev.filename(a[0]), func(_ int, line string) { ev.invoke(f, line) })
+	return nil
 }
