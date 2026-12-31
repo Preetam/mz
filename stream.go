@@ -10,19 +10,24 @@ import (
 
 // Keep the reader inside the call. No open handle escapes into a session.
 type stream struct {
-	io.ReadCloser
-	ev *evaluator
+	file            File
+	size, remaining int64
+	ev              *evaluator
 }
 
 func (s stream) read(p []byte) (n int, err error) {
 	defer recoverHostPanic("workspace read", &err)
-	return s.ReadCloser.Read(p)
+	return s.file.Read(p)
 }
 
-func (s stream) Read(p []byte) (n int, err error) {
+func (s *stream) Read(p []byte) (n int, err error) {
 	if err = s.ev.ctx.Err(); err != nil {
 		return 0, err
 	}
+	if s.remaining == 0 {
+		return 0, io.EOF
+	}
+	p = p[:min(s.remaining, int64(len(p)))]
 	n, err = s.read(p)
 	if n < 0 || n > len(p) {
 		return 0, errors.New("invalid workspace read count")
@@ -30,12 +35,19 @@ func (s stream) Read(p []byte) (n int, err error) {
 	// A parser can replace an underlying read error with a syntax error.
 	// Abort here so limits always bypass catch.
 	s.ev.tick(1 + n/16)
+	s.remaining -= int64(n)
+	if err == io.EOF && s.remaining != 0 {
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil && err != io.EOF {
+		return 0, err
+	}
 	return n, err
 }
 
 func (s stream) Close() (err error) {
 	defer recoverHostPanic("workspace close", &err)
-	return s.ReadCloser.Close()
+	return s.file.Close()
 }
 
 type nextRecord func() (any, error)
@@ -67,11 +79,25 @@ func (ev *evaluator) reduceCSV(a []any) any   { return ev.reduceFile(a, ev.csvRo
 
 func (ev *evaluator) reduceFile(a []any, records func(io.Reader) nextRecord) any {
 	name, f, acc := ev.filename(a[0]), ev.function(a[1]), a[2]
-	file, err := ev.Workspace.(WorkspaceOpener).Open(ev.ctx, name)
-	if err != nil {
-		ev.raise(fmt.Errorf("%s: %w", name, err))
+	ev.scan(name, records, func(_ int, row any) { acc = ev.invoke(f, acc, row) })
+	return acc
+}
+
+func (ev *evaluator) scanLines(name string, visit func(int, string)) {
+	ev.scan(name, ev.linesFrom, func(n int, row any) { visit(n, row.(string)) })
+}
+
+func (s stream) finish() {
+	failure := recover()
+	err := s.Close()
+	if failure != nil {
+		panic(failure)
 	}
-	in := stream{file, ev}
+	s.ev.checkFile(err)
+}
+
+func (ev *evaluator) scan(name string, records func(io.Reader) nextRecord, visit func(int, any)) {
+	in := ev.input(name)
 	record := 1
 	defer func() {
 		failure := recover()
@@ -93,11 +119,12 @@ func (ev *evaluator) reduceFile(a []any, records func(io.Reader) nextRecord) any
 	for ; ; record++ {
 		row, err := next()
 		if err == io.EOF {
-			return acc
+			return
 		}
 		if err != nil {
 			ev.raise(err)
 		}
-		acc = ev.invoke(f, acc, row)
+		ev.tick(1)
+		visit(record, row)
 	}
 }

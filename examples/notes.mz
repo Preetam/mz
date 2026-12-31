@@ -1,0 +1,11 @@
+; Move completed tasks into an archive, keeping a copy of the original.
+(fs.write "notes/tasks.md" "TODO renew passport\nTODO buy stamps\n")
+(fs.copy "notes/tasks.md" "notes/tasks.bak")
+(fs.replace "notes/tasks.md" "TODO buy stamps" "DONE buy stamps")
+(fs.lines "notes/tasks.md"
+  (lambda (line)
+    (if (contains line "DONE")
+      (fs.append "archive/done.md" (str line "\n"))
+      nil)))
+(fs.replace "notes/tasks.md" "DONE buy stamps\n" "")
+(fs.search "notes/tasks.md" "TODO")

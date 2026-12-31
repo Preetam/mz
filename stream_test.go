@@ -3,9 +3,11 @@ package mz_test
 import (
 	"context"
 	"errors"
-	"io"
+
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/Preetam/mz"
 	"github.com/Preetam/mz/workspace"
@@ -29,9 +31,15 @@ func TestLargeCSV(t *testing.T) {
 }
 
 type testStream struct {
-	io.Reader
+	mz.File
+	Reader   *strings.Reader
 	closed   bool
 	closeErr error
+}
+
+func (s *testStream) Read(p []byte) (int, error) { return s.Reader.Read(p) }
+func (s *testStream) Stat() (fs.FileInfo, error) {
+	return fs.Stat(fstest.MapFS{"input": {Data: make([]byte, s.Reader.Len())}}, "input")
 }
 
 func (s *testStream) Close() error { s.closed = true; return s.closeErr }
@@ -41,7 +49,7 @@ type streamWorkspace struct {
 	input *testStream
 }
 
-func (w streamWorkspace) Open(context.Context, string) (io.ReadCloser, error) { return w.input, nil }
+func (w streamWorkspace) Open(context.Context, string, int) (mz.File, error) { return w.input, nil }
 
 func TestStreamFailures(t *testing.T) {
 	for _, tc := range []struct {
@@ -129,16 +137,9 @@ func TestCSVLimits(t *testing.T) {
 }
 
 func TestWorkspaceDiscovery(t *testing.T) {
-	// A custom workspace that only implements the base interface keeps its
-	// existing access policy. The optional operations must not be synthesized.
-	type basic struct{ mz.Workspace }
-	rt := mz.New(mz.Config{Workspace: basic{&workspace.Memory{}}})
-	r, err := rt.Eval(t.Context(), `(assert (not (contains csv "reduce"))) (pluck (help "fs") "name")`)
+	rt := mz.New(mz.Config{Workspace: &workspace.Memory{}})
+	_, err := rt.Eval(t.Context(), `(assert (contains csv "reduce")) (assert (contains (pluck (help "fs") "name") "fs.copy"))`)
 	if err != nil {
 		t.Fatal(err)
-	}
-	names, err := rt.Format(t.Context(), r.Value)
-	if err != nil || names != `["fs.list","fs.read","fs.remove","fs.write"]` {
-		t.Fatal(names, err)
 	}
 }
