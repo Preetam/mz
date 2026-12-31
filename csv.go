@@ -51,9 +51,7 @@ func (ev *evaluator) parseCSV(a []any) any {
 		if err == io.EOF {
 			return rows
 		}
-		if err != nil {
-			ev.raise(err)
-		}
+		ev.check(err)
 		ev.checkSize(len(rows) + 1)
 		rows = append(rows, row)
 	}

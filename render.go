@@ -81,9 +81,7 @@ func (ev *evaluator) render(v any, raw bool) string {
 				ev.str(s)
 			}
 			data, err := json.Marshal(v)
-			if err != nil {
-				ev.raise(err)
-			}
+			ev.check(err)
 			put(string(data))
 			// A float written as bare digits would parse as an exact integer,
 			// potentially different from the represented float above 2^53.

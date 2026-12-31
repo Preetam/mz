@@ -3,6 +3,7 @@ package mz_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 
 	"strings"
 	"testing"
@@ -30,8 +31,17 @@ func TestLargeCSV(t *testing.T) {
 
 type testStream struct {
 	mz.File
-	closed   bool
-	closeErr error
+	closed     bool
+	brokenInfo bool
+	closeErr   error
+}
+
+func (s *testStream) Stat() (fs.FileInfo, error) {
+	info, err := s.File.Stat()
+	if s.brokenInfo {
+		return brokenInfo{info}, err
+	}
+	return info, err
 }
 
 func (s *testStream) Close() error {

@@ -11,14 +11,23 @@ import (
 
 // Keep the reader inside the call. No open handle escapes into a session.
 type stream struct {
-	file            File
+	name            string
+	file            hostFile
 	size, remaining int64
 	ev              *evaluator
 }
 
-func (s stream) read(p []byte) (n int, err error) {
-	defer recoverHostPanic("workspace read", &err)
-	return s.file.Read(p)
+func (s *stream) Close() error {
+	if err := s.file.Close(); err != nil {
+		return fmt.Errorf("%s: %w", s.name, err)
+	}
+	return nil
+}
+
+func (s *stream) seek(offset int64) {
+	_, err := s.file.Seek(offset, io.SeekStart)
+	s.ev.check(err)
+	s.remaining = s.size - offset
 }
 
 func (s *stream) Read(p []byte) (n int, err error) {
@@ -29,7 +38,7 @@ func (s *stream) Read(p []byte) (n int, err error) {
 		return 0, io.EOF
 	}
 	p = p[:min(s.remaining, int64(len(p)))]
-	n, err = s.read(p)
+	n, err = s.file.Read(p)
 	if n < 0 || n > len(p) {
 		return 0, errors.New("invalid workspace read count")
 	}
@@ -44,15 +53,6 @@ func (s *stream) Read(p []byte) (n int, err error) {
 		return 0, err
 	}
 	return n, err
-}
-
-func closeFile(f File) (err error) {
-	defer recoverHostPanic("workspace close", &err)
-	return f.Close()
-}
-
-func (ev *evaluator) finishFile(f File) {
-	ev.finishCleanup(recover(), closeFile(f))
 }
 
 type nextRecord func() (any, error)
@@ -94,17 +94,15 @@ func (ev *evaluator) scanLines(name string, visit func(int, string)) {
 
 func (ev *evaluator) scan(name string, records func(io.Reader) nextRecord, visit func(int, any)) {
 	in := ev.input(name)
+	defer ev.cleanup(in.Close)
 	record := 1
 	defer func() {
-		failure := recover()
-		if f, ok := failure.(evalFailure); ok {
-			f.err.Cause = fmt.Errorf("%s: record %d: %w", name, record, f.err.Cause)
+		if failure := recover(); failure != nil {
+			if f, ok := failure.(evalFailure); ok {
+				f.err.Cause = fmt.Errorf("%s: record %d: %w", name, record, f.err.Cause)
+			}
+			panic(failure)
 		}
-		err := closeFile(in.file)
-		if err != nil {
-			err = fmt.Errorf("%s: %w", name, err)
-		}
-		ev.finishCleanup(failure, err)
 	}()
 	next := records(in)
 	for ; ; record++ {
@@ -112,9 +110,7 @@ func (ev *evaluator) scan(name string, records func(io.Reader) nextRecord, visit
 		if err == io.EOF {
 			return
 		}
-		if err != nil {
-			ev.raise(err)
-		}
+		ev.check(err)
 		ev.tick(1)
 		visit(record, row)
 	}

@@ -73,9 +73,7 @@ func (ev *evaluator) number(v any) any {
 	if errors.Is(err, strconv.ErrSyntax) {
 		ev.fail("expected number")
 	}
-	if err != nil {
-		ev.raise(err)
-	}
+	ev.check(err)
 	return n
 }
 

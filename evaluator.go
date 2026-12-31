@@ -12,6 +12,7 @@ import (
 // so invoking a saved function always uses the current budget and context.
 type evaluator struct {
 	resources *Resources
+	files     hostWorkspace
 	lastZone  *time.Location
 	budget
 	pos                  position
@@ -27,6 +28,7 @@ func (r *Runtime) newEvaluator(ctx context.Context) *evaluator {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return &evaluator{
+		files:    hostWorkspace{backend: r.config.Workspace},
 		budget:   budget{Config: r.config, ctx: ctx, steps: r.config.MaxSteps},
 		pos:      position{line: 1, col: 1},
 		funcs:    r.funcs,
@@ -38,6 +40,12 @@ func (r *Runtime) newEvaluator(ctx context.Context) *evaluator {
 // unwind through callbacks (including sort comparators) that cannot return
 // errors. Only this type is translated back into an error at the API boundary.
 type evalFailure struct{ err *Error }
+
+func (ev *evaluator) check(err error) {
+	if err != nil {
+		ev.raise(err)
+	}
+}
 
 func (ev *evaluator) raise(err error) {
 	panic(evalFailure{ev.pos.wrap(err)})

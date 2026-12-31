@@ -12,15 +12,14 @@ import (
 func (ev *evaluator) rewrite(from, to string, edit func(*stream, outputFile)) {
 	ev.save(to, func(out outputFile) {
 		in := ev.input(from)
-		defer ev.finishFile(in.file)
+		defer ev.cleanup(in.Close)
 		edit(in, out)
 	})
 }
 
 func (ev *evaluator) copyFile(a []any) any {
 	ev.rewrite(ev.filename(a[0]), ev.filename(a[1]), func(in *stream, out outputFile) {
-		_, err := io.CopyN(out, in, in.size)
-		ev.checkFile(err)
+		out.copyN(in, in.size)
 	})
 	return nil
 }
@@ -31,14 +30,12 @@ func (ev *evaluator) writeAt(a []any) any {
 		if off < 0 || off > in.size {
 			ev.raise(fs.ErrInvalid)
 		}
-		_, err := io.CopyN(out, in, off)
-		ev.checkFile(err)
+		out.copyN(in, off)
 		// The overwritten span must start and end on code point boundaries.
 		skip := min(int64(len(text)), in.size-off)
 		ev.readUTF8(io.LimitReader(in, skip), name)
 		out.write([]byte(text))
-		_, err = io.CopyN(out, in, in.remaining)
-		ev.checkFile(err)
+		out.copyN(in, in.remaining)
 	})
 	return nil
 }
@@ -62,14 +59,14 @@ func (ev *evaluator) replaceMatches(in *stream, out io.Writer, old, replacement 
 	w := bufio.NewWriter(out)
 	write := func(p []byte) {
 		_, err := w.Write(p)
-		ev.checkFile(err)
+		ev.check(err)
 	}
 	buf := make([]byte, max(32<<10, 2*len(old)))
 	kept := 0
 	for in.remaining > 0 {
 		chunk := buf[kept:]
 		n, err := io.ReadFull(in, chunk[:min(int64(len(chunk)), in.remaining)])
-		ev.checkFile(err)
+		ev.check(err)
 		data := buf[:kept+n]
 		for {
 			before, after, found := bytes.Cut(data, old)
@@ -88,6 +85,6 @@ func (ev *evaluator) replaceMatches(in *stream, out io.Writer, old, replacement 
 		write(data[:len(data)-kept])
 		copy(buf, data[len(data)-kept:])
 	}
-	ev.checkFile(w.Flush())
+	ev.check(w.Flush())
 	return count
 }

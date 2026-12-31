@@ -25,9 +25,7 @@ func (ev *evaluator) callHost(name string, handler ResourceHandler, args []any) 
 	if before != ev.resources.nextID {
 		defer ev.rollbackResources(before)
 	}
-	if err != nil {
-		ev.raise(err)
-	}
+	ev.check(err)
 	return ev.importValue(value)
 }
 

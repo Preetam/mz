@@ -3,6 +3,7 @@ package mz_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -132,5 +133,23 @@ func TestWorkspaceIsolation(t *testing.T) {
 	result, err := second.Eval(t.Context(), `(fs.exists "note")`)
 	if err != nil || result.Value != false {
 		t.Fatal(result, err)
+	}
+}
+
+// FileInfo is also supplied by the host. A panic here must neither escape
+// evaluation nor leave the file open.
+type brokenInfo struct{ fs.FileInfo }
+
+func (brokenInfo) Size() int64 { panic("private metadata") }
+
+func TestWorkspaceMetadataPanic(t *testing.T) {
+	for _, op := range []string{"fs.read", "fs.stat", "fs.exists"} {
+		w := newStreamWorkspace(t, "data")
+		w.input.brokenInfo = true
+		rt := mz.New(mz.Config{Workspace: w})
+		result, err := rt.Eval(t.Context(), `(try (`+op+` "input") (catch e (str e)))`)
+		if err != nil || result.Value != "workspace stat panicked" || !w.input.closed {
+			t.Errorf("%s: %v, %v, closed=%t", op, result, err, w.input.closed)
+		}
 	}
 }

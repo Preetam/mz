@@ -24,13 +24,16 @@ func (e *errorValue) MarshalJSON() ([]byte, error) {
 	return nil, errors.New("cannot encode error as JSON")
 }
 
-// finishCleanup is called from a deferred function after recover. Keep the
-// original trace and expose both causes if evaluation and cleanup failed.
+// Defer cleanup at acquisition. Preserve the original trace and both causes
+// if the operation and its cleanup fail together.
+func (ev *evaluator) cleanup(release func() error) {
+	failure := recover()
+	ev.finishCleanup(failure, release())
+}
+
 func (ev *evaluator) finishCleanup(failure any, err error) {
 	if failure == nil {
-		if err != nil {
-			ev.raise(err)
-		}
+		ev.check(err)
 		return
 	}
 	if f, ok := failure.(evalFailure); ok && err != nil {
@@ -116,18 +119,9 @@ func (ev *evaluator) withResource(args []expression, env *environment) any {
 	}
 	name := ev.bindingName(pair[0])
 	h := ev.eval(pair[1], env)
-	if _, err := ev.resources.index(h); err != nil {
-		ev.raise(err)
-	}
-	defer func() {
-		failure := recover()
-		var err error
-		// An explicit close in the body already invalidated every alias.
-		if i, openErr := ev.resources.index(h); openErr == nil {
-			err = ev.resources.closeAt(i)
-		}
-		ev.finishCleanup(failure, err)
-	}()
+	release, err := ev.resources.scope(h)
+	ev.check(err)
+	defer ev.cleanup(release)
 	local := newEnvironment(env)
 	local.values[name] = h
 	return ev.sequence(args[1:], local)

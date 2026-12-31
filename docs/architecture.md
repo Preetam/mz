@@ -31,7 +31,10 @@
   charge the caller for actual work and avoid per-item interpreter overhead.
 * Register effects in the host. The optional [workspace](../workspace.go)
   resolves virtual paths at the source location. The host supplies storage
-  and permissions. Only successful imports enter the session cache.
+  and permissions. [Host adapters](../workspace_host.go) contain panics from
+  storage and file metadata. Keep budget checks and callbacks outside these
+  adapters so interpreter failures retain their original cause and location.
+  Only successful imports enter the session cache.
 * The [CLI](../cmd/mz/) owns terminal editing, interrupts and local grants.
   Embedders have no dependency on the terminal editor.
 

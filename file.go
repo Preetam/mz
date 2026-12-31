@@ -10,63 +10,22 @@ import (
 	"path"
 )
 
-// Guard just the host call. Interpreter failures must still unwind normally.
-func workspaceCall[T any](op string, call func() (T, error)) (value T, err error) {
-	defer recoverHostPanic("workspace "+op, &err)
-	return call()
-}
-
-func (ev *evaluator) checkFile(err error) {
-	if err != nil {
-		ev.raise(err)
-	}
-}
-
-func (ev *evaluator) openFile(name string, flags int) (File, error) {
-	return workspaceCall("open", func() (File, error) { return ev.Workspace.Open(ev.ctx, name, flags) })
-}
-
-func (ev *evaluator) remove(ctx context.Context, name string) (err error) {
-	defer recoverHostPanic("workspace remove", &err)
-	return ev.Workspace.Remove(ctx, name)
-}
-
-func (ev *evaluator) rename(from, to string) (err error) {
+func (ev *evaluator) rename(from, to string) {
 	ev.tick(1)
-	defer recoverHostPanic("workspace rename", &err)
-	return ev.Workspace.Rename(ev.ctx, from, to)
+	ev.check(ev.files.Rename(ev.ctx, from, to))
 }
 
-type metadata struct {
-	size int64
-	dir  bool
-}
-
-func statFile(f File) (metadata, error) {
-	return workspaceCall("stat", func() (metadata, error) {
-		st, err := f.Stat()
-		if err != nil {
-			return metadata{}, err
-		}
-		if st.IsDir() {
-			return metadata{dir: true}, nil
-		}
-		if !st.Mode().IsRegular() || st.Size() < 0 {
-			return metadata{}, fs.ErrInvalid
-		}
-		return metadata{size: st.Size()}, nil
-	})
-}
-
+// Only a missing path counts as absent. A failed stat or close must still
+// reach the caller, even when it only asked whether the file exists.
 func (ev *evaluator) inspect(name string) (metadata, bool) {
-	f, err := ev.openFile(name, os.O_RDONLY)
+	f, err := ev.files.Open(ev.ctx, name, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
 		return metadata{}, false
 	}
-	ev.checkFile(err)
-	defer ev.finishFile(f)
-	st, err := statFile(f)
-	ev.checkFile(err)
+	ev.check(err)
+	defer ev.cleanup(f.Close)
+	st, err := f.Stat()
+	ev.check(err)
 	return st, true
 }
 
@@ -81,24 +40,24 @@ func (ev *evaluator) fileStat(a []any) any {
 }
 
 func (ev *evaluator) fileExists(a []any) any {
-	_, ok := ev.inspect(ev.filename(a[0]))
-	return ok
+	_, exists := ev.inspect(ev.filename(a[0]))
+	return exists
 }
 
 // Freeze the read extent before calling user code that might append to it.
 func (ev *evaluator) input(name string) *stream {
-	f, err := ev.openFile(name, os.O_RDONLY)
+	f, err := ev.files.Open(ev.ctx, name, os.O_RDONLY)
 	if err != nil {
 		ev.fail("%s: %w", name, err)
 	}
-	st, err := statFile(f)
-	if err != nil || st.dir {
-		if err == nil {
-			err = fs.ErrInvalid
-		}
-		ev.raise(errors.Join(err, closeFile(f)))
+	st, err := f.Stat()
+	if st.dir {
+		err = fs.ErrInvalid
 	}
-	return &stream{file: f, ev: ev, size: st.size, remaining: st.size}
+	if err != nil {
+		ev.raise(errors.Join(err, f.Close()))
+	}
+	return &stream{name: name, file: f, ev: ev, size: st.size, remaining: st.size}
 }
 
 func (ev *evaluator) readAt(a []any) any {
@@ -110,24 +69,22 @@ func (ev *evaluator) readAt(a []any) any {
 		ev.raise(ErrWorkspaceLimit)
 	}
 	in := ev.input(name)
-	defer ev.finishFile(in.file)
+	defer ev.cleanup(in.Close)
 	if off >= in.size {
 		return ""
 	}
-	_, err := workspaceCall("seek", func() (int64, error) { return in.file.Seek(off, io.SeekStart) })
-	ev.checkFile(err)
-	in.remaining = min(n, in.size-off)
-	return ev.readUTF8(in, name)
+	in.seek(off)
+	return ev.readUTF8(io.LimitReader(in, n), name)
 }
 
 type outputFile struct {
-	file File
+	file hostFile
 	ev   *evaluator
 }
 
 func (out outputFile) Write(p []byte) (int, error) {
 	out.ev.tick(1 + len(p)/16)
-	n, err := workspaceCall("write", func() (int, error) { return out.file.Write(p) })
+	n, err := out.file.Write(p)
 	if err != nil {
 		return 0, err
 	}
@@ -137,13 +94,18 @@ func (out outputFile) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (out outputFile) write(p []byte) {
-	_, err := out.Write(p)
-	out.ev.checkFile(err)
+func (out outputFile) copyN(in io.Reader, n int64) {
+	_, err := io.CopyN(out, in, n)
+	out.ev.check(err)
 }
 
-func (ev *evaluator) emit(f File, write func(outputFile)) {
-	defer ev.finishFile(f)
+func (out outputFile) write(p []byte) {
+	_, err := out.Write(p)
+	out.ev.check(err)
+}
+
+func (ev *evaluator) emit(f hostFile, write func(outputFile)) {
+	defer ev.cleanup(f.Close)
 	write(outputFile{f, ev})
 }
 
@@ -151,16 +113,16 @@ func (ev *evaluator) emit(f File, write func(outputFile)) {
 // when evaluation was canceled, including on a step limit panic.
 func (ev *evaluator) save(name string, write func(outputFile)) {
 	tmp := path.Join(path.Dir(name), ".mz-"+rand.Text())
-	f, err := ev.openFile(tmp, CreateFile)
-	ev.checkFile(err)
+	f, err := ev.files.Open(ev.ctx, tmp, CreateFile)
+	ev.check(err)
 	published := false
 	defer func() {
 		if !published {
-			_ = ev.remove(context.WithoutCancel(ev.ctx), tmp)
+			_ = ev.files.Remove(context.WithoutCancel(ev.ctx), tmp)
 		}
 	}()
 	ev.emit(f, write)
-	ev.checkFile(ev.rename(tmp, name))
+	ev.rename(tmp, name)
 	published = true
 }
 
@@ -172,8 +134,8 @@ func (ev *evaluator) writeText(a []any) any {
 
 func (ev *evaluator) appendText(a []any) any {
 	name, text := ev.filename(a[0]), ev.text(a[1])
-	f, err := ev.openFile(name, AppendFile)
-	ev.checkFile(err)
+	f, err := ev.files.Open(ev.ctx, name, AppendFile)
+	ev.check(err)
 	ev.emit(f, func(out outputFile) { out.write([]byte(text)) })
 	return nil
 }

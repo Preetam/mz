@@ -52,18 +52,18 @@ var workspaceBuiltins = []builtin{
 	{"fs.exists path", "Return false only for a missing path.", 1, 1, (*evaluator).fileExists},
 	{"fs.copy from to", "Stream a file to a replacement destination.", 2, 2, (*evaluator).copyFile},
 	{"fs.rename from to", "Move a file, replacing the destination.", 2, 2, func(ev *evaluator, a []any) any {
-		ev.checkFile(ev.rename(ev.filename(a[0]), ev.filename(a[1])))
+		ev.rename(ev.filename(a[0]), ev.filename(a[1]))
 		return nil
 	}},
 	{"fs.remove path", "Remove a file.", 1, 1, func(ev *evaluator, a []any) any {
 		name := ev.filename(a[0])
-		ev.checkFile(ev.remove(ev.ctx, name))
+		ev.check(ev.files.Remove(ev.ctx, name))
 		return nil
 	}},
 	{"fs.list path", "List child names in sorted order.", 1, 1, func(ev *evaluator, a []any) any {
 		name := ev.filename(a[0])
-		names, err := workspaceCall("list", func() ([]string, error) { return ev.Workspace.List(ev.ctx, name, ev.MaxCollection) })
-		ev.checkFile(err)
+		names, err := ev.files.List(ev.ctx, name, ev.MaxCollection)
+		ev.check(err)
 		out := ev.importValue(names).([]any)
 		slices.SortFunc(out, ev.compare)
 		return out
@@ -124,7 +124,7 @@ func (ev *evaluator) readText(a []any) any {
 
 func (ev *evaluator) readFile(name string, maxBytes int, hint string) string {
 	in := ev.input(name)
-	defer ev.finishFile(in.file)
+	defer ev.cleanup(in.Close)
 	if in.size > int64(maxBytes) {
 		ev.raise(fmt.Errorf("%s exceeds %d bytes: %w%s", name, maxBytes, ErrWorkspaceLimit, hint))
 	}
@@ -133,7 +133,7 @@ func (ev *evaluator) readFile(name string, maxBytes int, hint string) string {
 
 func (ev *evaluator) readUTF8(in io.Reader, name string) string {
 	data, err := io.ReadAll(in)
-	ev.checkFile(err)
+	ev.check(err)
 	if !utf8.Valid(data) {
 		ev.fail("invalid UTF-8 in %s", name)
 	}
