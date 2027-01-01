@@ -1,8 +1,8 @@
 # Embedding Mazaa in Go
 
 Create one runtime for a set of host capabilities and one session for each
-independent conversation. An agent tool named `mz.eval` can pass its source
-straight to `session.Eval`.
+independent conversation. Pass the source from your agent tool to
+`session.Eval`. The host chooses the tool name.
 
 ```go
 package main
@@ -161,5 +161,28 @@ Ordinary errors returned by host code can be inspected by the program.
 Keep secrets out of messages and wrapped causes. Authorize each use of a
 capability and set quotas for data retained across evaluations.
 
-See also [workspace setup](../README.md#workspaces-and-modules) and
-[execution limits](../README.md#execution-limits-and-trust).
+
+## Execution limits and trust
+
+| Config field | Default | Scope |
+| --- | ---: | --- |
+| MaxSteps | 1,000,000 | Work per evaluation |
+| MaxDepth | 256 | Active calls, file loads, syntax and data nesting, each counted separately |
+| MaxOutput | 65,536 | Bytes captured from print |
+| MaxCollection | 100,000 | Entries per collection or argument list |
+| MaxString | 1,048,576 | Bytes per string, including serialization |
+| MaxSource | 1,048,576 | Source bytes per submission or loaded file |
+| MaxResources | 64 | Live host objects per session |
+
+Nonpositive settings select defaults. Steps charge for parsing, calls, loops,
+comparisons, string processing and host-boundary copies. Cancellation is
+cooperative. Native handlers must observe their context and bound their own
+work. Programs have no general access to files, networking, a shell,
+environment variables or dynamic Go execution. Named time zones use Go’s
+`time.LoadLocation`, which can consult `ZONEINFO` and system zone files.
+
+This is an application-level sandbox. It offers no hard memory or process
+isolation. Definitions can accumulate across evaluations. Hosts should limit
+session lifetimes and only register capabilities they intend to expose.
+
+See [workspaces](workspaces.md) for storage backends and file permissions.
