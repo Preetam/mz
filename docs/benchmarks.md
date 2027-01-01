@@ -1,6 +1,6 @@
-# v0.1 performance baseline
+# Performance benchmarks
 
-One local run with Go 1.24.4 on linux/amd64, AMD EPYC 9V74, GOMAXPROCS=3.
+These historical measurements used Mazaa v0.1 with Go 1.24.4 on linux/amd64, AMD EPYC 9V74, GOMAXPROCS=3.
 Use these numbers to choose experiments. Timings vary by machine and load.
 CI has no timing thresholds.
 

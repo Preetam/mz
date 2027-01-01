@@ -1,7 +1,7 @@
-# Mazaa v0.2 language specification
+# Mazaa language specification
 
 The [conformance programs](../tests/) exercise the rules below. Run them
-with `go test -run TestConformance .`. The [catalog](../README.md#function-discovery)
+with `go test -run TestConformance .`. The [catalog](functions.md)
 lists standard functions. Hosts can supply additional capabilities.
 
 ## Source and values
@@ -51,8 +51,9 @@ Special forms cannot be passed as values.
   binds exactly one argument to each parameter and returns the last body
   result. A closure captures a live scope, including later definitions
   and replacements. This enables self-recursion and mutual recursion.
-* `(let ((name expr) ...) body ...)` evaluates initializers in order in the
-  outer scope. The new bindings are visible together in a fresh child scope.
+* `(let ((name expr) ...) body ...)` binds names from left to right.
+  Each initializer sees earlier bindings. A closure created there retains
+  that scope, even if a later binding shadows a name.
   Duplicate names fail. The nonempty body returns its last result.
 * `(do expr ...)` evaluates a sequence in the current scope. Empty `do` returns nil.
 * `(if test yes no)` evaluates the test and only the selected branch.
