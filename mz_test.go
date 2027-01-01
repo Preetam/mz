@@ -27,7 +27,7 @@ func TestLanguage(t *testing.T) {
 	for src, want := range map[string]string{
 		`(define add (lambda (x) (lambda (y) (+ x y))))
  (define f (add 5)) (let ((x 99)) (f 2))`: "7",
-		`(define x 3) (let ((x 2) (y x)) (+ x y))`:                                       "5",
+		`(define x 3) (let ((x 2) (y x)) (+ x y))`:                                       "4",
 		`(do (define f (lambda (x) (define y (* 2 x)) y)) (f 4))`:                        "8",
 		`[(and false (error "no")) (or 0 missing) (if nil x 1) (not "")]`:                "[false,0,1,false]",
 		`(-> [1 2 3] (map (lambda (n) (* n n))) (reduce + 10))`:                          "24",

@@ -339,8 +339,8 @@ nil true false 42 3.14 "hello"
   a lambda, `let`, or `do`, the last operand of `and` or `or`, and the last
   pipeline stage. Every call still consumes steps and checks cancellation.
   Non-tail recursion remains subject to the depth limit.
-* `(let ((x expr) (y expr)) body...)` evaluates initializers in the outer
-  environment and runs the body in a child scope. `(do expr...)` sequences
+* `(let ((x expr) (y expr)) body...)` binds names left to right. The initializer
+  for y can use x. `(do expr...)` sequences
   expressions in the current scope. Both return the last result.
 * Only nil and false are falsey. `(if test yes no)` evaluates one branch.
   `(cond (test result) ...)` returns the first matching result or nil.

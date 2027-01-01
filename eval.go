@@ -138,22 +138,30 @@ func (ev *evaluator) cond(clauses []expression, env *environment) any {
 	return nil
 }
 
-// Each initializer sees the outer scope. Only the body sees the new names.
+// Each binding extends the previous scope, just like nested lets. A closure
+// created by an initializer cannot capture a later binding.
 func (ev *evaluator) letScope(bindings expression, outer *environment) *environment {
 	if bindings.token != "(" {
 		ev.fail("expected bindings")
 	}
-	local := newEnvironment(outer)
+	if len(bindings.children) == 0 {
+		return newEnvironment(outer)
+	}
+	local := outer
+	seen := make(map[string]bool)
 	for _, binding := range bindings.children {
 		if binding.token != "(" || len(binding.children) != 2 {
 			ev.fail("expected (name value)")
 		}
 		name := ev.bindingName(binding.children[0])
-		if _, exists := local.values[name]; exists {
+		if seen[name] {
 			ev.pos = binding.position
 			ev.fail("duplicate binding %s", name)
 		}
-		local.values[name] = ev.eval(binding.children[1], outer)
+		seen[name] = true
+		value := ev.eval(binding.children[1], local)
+		local = newEnvironment(local)
+		local.values[name] = value
 	}
 	return local
 }

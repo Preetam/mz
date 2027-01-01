@@ -3,7 +3,7 @@ Definitions persist within a session. Only nil and false are falsey.
 Semicolons start line comments.
 
 Write lists as [a b] and maps as {"key" value}, without commas or colons.
-Bindings in one let cannot see each other, so nest let or use define.
+Use let for sequential bindings, as in (let ((x 2) (y (+ x 3))) y). No let*.
 Common names are (count xs), (sum xs), (mean xs), (math.round x),
 (math.floor x) and (math.ceil x). These rounding functions return integers.
 
@@ -18,7 +18,7 @@ Common names are (count xs), (sum xs), (mean xs), (math.round x),
 
 Calls take data first. Each pipeline stage inserts the prior result first.
 Collections are immutable. Use (get row "key") or row.key. List indexes
-start at zero. Use (if test yes no) and (let ((x expr)) body).
+start at zero. Use (if test yes no).
 
 (time.add-date "2024-02-28" 0 0 1) adds one day. Arguments are years,
 months, days. (time.days-between start end) counts calendar days.
