@@ -39,6 +39,11 @@ var coreBuiltins = []builtin{
 	{"number x", "Parse numeric text or return a number.", 1, 1, func(ev *evaluator, a []any) any { return ev.number(a[0]) }},
 }
 
+func (b builtin) procedure() (string, *procedure) {
+	name, _, _ := strings.Cut(b.signature, " ")
+	return name, &procedure{description: b.description, signature: b.signature, call: b.call}
+}
+
 func (b builtin) call(ev *evaluator, args []any) any {
 	ev.arity(b.signature, len(args), b.minArgs, b.maxArgs)
 	return b.run(ev, args)
@@ -94,9 +99,7 @@ func (ev *evaluator) help(args []any) any {
 		for key, proc := range ev.funcs {
 			ev.tick(1 + len(key)/16)
 			if strings.HasPrefix(key, prefix) {
-				if len(catalog) >= ev.MaxCollection {
-					ev.raise(limitError("collection limit exceeded"))
-				}
+				ev.checkSize(len(catalog) + 1)
 				catalog[key] = proc
 			}
 		}
@@ -123,11 +126,11 @@ var standardLibrary, standardBindings = loadStandardLibrary()
 func loadStandardLibrary() (map[string]*procedure, map[string]any) {
 	catalog := make(map[string]*procedure, len(builtins))
 	for _, b := range builtins {
-		name, _, _ := strings.Cut(b.signature, " ")
+		name, proc := b.procedure()
 		if catalog[name] != nil {
 			panic("duplicate built-in: " + name)
 		}
-		catalog[name] = &procedure{description: b.description, signature: b.signature, call: b.call}
+		catalog[name] = proc
 	}
 	rt := Runtime{config: Config{}.withDefaults(), funcs: catalog}
 	env := newEnvironment(nil)

@@ -8,6 +8,22 @@ import (
 	_ "time/tzdata"
 )
 
+func TestScaledDuration(t *testing.T) {
+	rt := New(Config{})
+	result, err := rt.Eval(t.Context(), `(time.hours (/ (time.duration "5h1m2s") 1.75))`)
+	want := float64(18062*time.Second) / 1.75 / float64(time.Hour)
+	if err != nil || result.Value != want {
+		t.Fatal(result, err)
+	}
+	for _, unit := range []string{"hours", "minutes", "seconds", "milliseconds", "microseconds"} {
+		src := "(time." + unit + " -0.5)"
+		result, err := rt.Eval(t.Context(), src)
+		if err != nil || result.Value.(float64) >= 0 {
+			t.Errorf("%s: %v %v", src, result, err)
+		}
+	}
+}
+
 func TestCalendarAndClock(t *testing.T) {
 	s := New(Config{}).NewSession()
 	defer s.Close()

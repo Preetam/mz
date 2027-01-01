@@ -1,4 +1,4 @@
-mz.eval runs Mazaa Lisp forms in order and returns the last value.
+Mazaa evaluates Lisp forms in order and returns the last value.
 Definitions persist within a session. Only nil and false are falsey.
 Semicolons start line comments.
 
@@ -38,6 +38,8 @@ See (examples "settings") for matching file errors with errors.is.
 Check (help "fs") for file access. Stream big files with (csv.reduce path f initial)
 or (fs.reduce-lines path f initial). f takes accumulator and row or line.
 CSV rows include the header and contain strings. See (examples "workspace").
+Use (fs.search path text) for line numbers and (fs.replace path old new)
+for literal edits. Save reusable code with fs.write when permitted.
 
 If (help) includes fs.read, use (run "script.mz") for shared scope or
 (define lib (import "lib.mz")) for a cached module. A module returns

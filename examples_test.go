@@ -15,15 +15,17 @@ import (
 
 func TestExamples(t *testing.T) {
 	want := map[string]string{
-		"workspace": `{"East":25,"West":40}`,
-		"settings":  `{"enabled":true,"limit":10}`,
-		"scripts":   "25",
-		"accounts":  `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
-		"analysis":  `{"leader":{"name":"Bob","total":70},"names":["Bob","Alice"],"revenue":105}`,
-		"functions": `{"all":6,"mean":73.66666666666667,"passing":[63,77,81]}`,
-		"pipeline":  "50",
-		"sales":     `{"North":20,"South":24}`,
-		"factorial": "[1,2,6,24,120,720,5040]",
+		"notes":        "[1]",
+		"observations": "55",
+		"workspace":    `{"East":25,"West":40}`,
+		"settings":     `{"enabled":true,"limit":10}`,
+		"scripts":      "25",
+		"accounts":     `{"count":2,"names":["Bob","Carol"],"revenue":800}`,
+		"analysis":     `{"leader":{"name":"Bob","total":70},"names":["Bob","Alice"],"revenue":105}`,
+		"functions":    `{"all":6,"mean":73.66666666666667,"passing":[63,77,81]}`,
+		"pipeline":     "50",
+		"sales":        `{"North":20,"South":24}`,
+		"factorial":    "[1,2,6,24,120,720,5040]",
 	}
 	programs := mz.Examples()
 	if len(programs) != len(want) {

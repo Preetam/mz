@@ -3,7 +3,6 @@ package mz
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -26,20 +25,14 @@ func (ev *evaluator) callHost(name string, handler ResourceHandler, args []any) 
 	if before != ev.resources.nextID {
 		defer ev.rollbackResources(before)
 	}
-	if err != nil {
-		ev.raise(err)
-	}
+	ev.check(err)
 	return ev.importValue(value)
 }
 
 // Keep the original source location and cause, including cancellation.
 func (ev *evaluator) rollbackResources(before int64) {
 	if v := recover(); v != nil {
-		cleanup := ev.resources.closeAfter(before)
-		if failure, ok := v.(evalFailure); ok && cleanup != nil {
-			failure.err.Cause = errors.Join(failure.err.Cause, cleanup)
-		}
-		panic(v)
+		ev.finishCleanup(v, ev.resources.closeAfter(before))
 	}
 }
 

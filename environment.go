@@ -27,7 +27,7 @@ func newEnvironment(outer *environment) *environment {
 var identifier = regexp.MustCompile(`^[a-zA-Z_+*/%<>=!?-][a-zA-Z0-9_+*/%<>=!?-]*$`)
 
 func validPath(name string) bool {
-	for _, s := range strings.Split(name, ".") {
+	for s := range strings.SplitSeq(name, ".") {
 		_, err := strconv.ParseFloat(s, 64)
 		if !identifier.MatchString(s) || s == "nil" || s == "true" || s == "false" || err == nil {
 			return false
@@ -87,7 +87,7 @@ func makeBindings(catalog map[string]*procedure) map[string]any {
 // their original bindings when the host adds a new capability.
 func (r *Runtime) bind(name string, value any) error {
 	parts := strings.Split(name, ".")
-	if !validPath(name) || isSpecialForm(parts[0]) || len(parts) > 256 {
+	if len(parts) > 256 || !validPath(name) || isSpecialForm(parts[0]) {
 		return fmt.Errorf("invalid binding %q", name)
 	}
 	base := maps.Clone(r.bindings)

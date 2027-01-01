@@ -24,6 +24,24 @@ func (e *errorValue) MarshalJSON() ([]byte, error) {
 	return nil, errors.New("cannot encode error as JSON")
 }
 
+// Defer cleanup at acquisition. Preserve the original trace and both causes
+// if the operation and its cleanup fail together.
+func (ev *evaluator) cleanup(release func() error) {
+	failure := recover()
+	ev.finishCleanup(failure, release())
+}
+
+func (ev *evaluator) finishCleanup(failure any, err error) {
+	if failure == nil {
+		ev.check(err)
+		return
+	}
+	if f, ok := failure.(evalFailure); ok && err != nil {
+		f.err.Cause = errors.Join(f.err.Cause, err)
+	}
+	panic(failure)
+}
+
 // RegisterError exposes a sentinel, for example fs.ErrNotExist as fs.not-found.
 func (r *Runtime) RegisterError(name string, err error) error {
 	if err == nil {
@@ -101,25 +119,9 @@ func (ev *evaluator) withResource(args []expression, env *environment) any {
 	}
 	name := ev.bindingName(pair[0])
 	h := ev.eval(pair[1], env)
-	if _, err := ev.resources.index(h); err != nil {
-		ev.raise(err)
-	}
-	defer func() {
-		p := recover()
-		// An explicit close in the body already invalidated every alias.
-		if i, err := ev.resources.index(h); err == nil {
-			closeErr := ev.resources.closeAt(i)
-			if closeErr != nil && p == nil {
-				ev.raise(closeErr)
-			}
-			if f, ok := p.(evalFailure); ok && closeErr != nil {
-				f.err.Cause = errors.Join(f.err.Cause, closeErr)
-			}
-		}
-		if p != nil {
-			panic(p)
-		}
-	}()
+	release, err := ev.resources.scope(h)
+	ev.check(err)
+	defer ev.cleanup(release)
 	local := newEnvironment(env)
 	local.values[name] = h
 	return ev.sequence(args[1:], local)

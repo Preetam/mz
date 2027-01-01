@@ -168,7 +168,9 @@ share a day. Use timestamps to cross midnight.
 ```
 
 `time.hours`, `time.minutes`, `time.seconds`, `time.milliseconds` and
-`time.microseconds` convert int64 nanoseconds to floats. Only
+`time.microseconds` accept integer or fractional nanoseconds and return floats.
+You can scale a duration directly, as in `(time.hours (/ (time.duration "5h1m2s") 1.75))`.
+Only
 `time.format-duration` rounds fractional nanoseconds, with ties away from zero.
 
 ### Calendar time

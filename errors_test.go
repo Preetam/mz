@@ -129,6 +129,13 @@ func TestDiagnostics(t *testing.T) {
 	rt := mz.New(mz.Config{})
 	s := rt.NewSession()
 	defer s.Close()
+	wantError(t, s, `720.0/1.1`, "did you mean (/ 720.0 1.1)?")
+	wantError(t, s, `-1e-3*2`, "did you mean (* -1e-3 2)?")
+	for _, src := range []string{"1+2+3", "2026-01-02", "price/2"} {
+		if _, err := s.Eval(t.Context(), src); err == nil || strings.Contains(err.Error(), "did you mean") {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
 	wantError(t, s, `(fliter [] identity)`, "did you mean filter?")
 	wantError(t, s, `(let ((x 0) (x 1)) x)`, "duplicate binding")
 	for _, tc := range []struct {

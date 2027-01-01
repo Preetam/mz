@@ -94,6 +94,21 @@ func (rs *Resources) index(handle any) (int, error) {
 	return -1, errors.New("resource is closed or belongs to another session")
 }
 
+// A scoped handle can be explicitly closed by its body. Check identity
+// again on exit because other resources may have moved in the meantime.
+func (rs *Resources) scope(handle any) (func() error, error) {
+	if _, err := rs.index(handle); err != nil {
+		return nil, err
+	}
+	return func() error {
+		i, err := rs.index(handle)
+		if err != nil {
+			return nil
+		}
+		return rs.closeAt(i)
+	}, nil
+}
+
 // Get borrows a live object of the requested kind for this callback.
 // Handlers must authorize each use independently of this ownership check.
 func (rs *Resources) Get(handle any, kind string) (any, error) {

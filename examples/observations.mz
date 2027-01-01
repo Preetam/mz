@@ -1,0 +1,10 @@
+; Run again in the same workspace to include earlier observations.
+(define log "data/observations.jsonl")
+(define record
+  (lambda (price)
+    (fs.append log (str (json.stringify {"price" price}) "\n"))))
+(record 25)
+(record 30)
+(fs.reduce-lines log
+  (lambda (total line) (+ total (get (json.parse line) "price")))
+  0)

@@ -248,7 +248,10 @@ func (ev *evaluator) weekday(a []any) any {
 
 func durationUnit(unit time.Duration) func(*evaluator, []any) any {
 	return func(ev *evaluator, a []any) any {
-		return float64(ev.integerArg(a, 0)) / float64(unit)
+		if !numeric(a[0]) {
+			ev.badArgument(1, "number", a[0])
+		}
+		return ev.real(a[0]) / float64(unit)
 	}
 }
 
@@ -275,9 +278,9 @@ func (ev *evaluator) addTime(a []any) any {
 }
 
 func (ev *evaluator) subTime(a []any) any {
-	end, k := ev.parseTime(a[0])
-	start, j := ev.parseTime(a[1])
-	if k != j || k == dateOnly {
+	end, endKind := ev.parseTime(a[0])
+	start, startKind := ev.parseTime(a[1])
+	if endKind != startKind || endKind == dateOnly {
 		ev.fail("expected two timestamps or two clock times")
 	}
 	d := end.Sub(start)

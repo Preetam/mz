@@ -38,7 +38,10 @@ func (sh *shell) repl(ctx context.Context, in io.Reader) error {
 			return err
 		}
 		defer rl.Close()
-		read = func(prompt string) (string, error) { rl.SetPrompt(prompt); return rl.Readline() }
+		read = func(prompt string) (string, error) {
+			rl.SetPrompt(prompt)
+			return rl.Readline()
+		}
 	}
 	var src strings.Builder
 	var pending error

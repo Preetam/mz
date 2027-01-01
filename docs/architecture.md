@@ -2,7 +2,7 @@
 
 ## Follow one call
 
-1. [Session.EvalSource](../runtime.go) locks one session and snapshots the
+1. [Session.EvalSource](../session.go) locks one session and snapshots the
    runtime catalog under a short read lock. Registering another capability
    copies the modified namespace path. A saved namespace map stays unchanged.
 2. [The reader](../parse.go) consumes the whole UTF-8 source and attaches
@@ -31,7 +31,10 @@
   charge the caller for actual work and avoid per-item interpreter overhead.
 * Register effects in the host. The optional [workspace](../workspace.go)
   resolves virtual paths at the source location. The host supplies storage
-  and permissions. Only successful imports enter the session cache.
+  and permissions. [Host adapters](../workspace_host.go) contain panics from
+  storage and file metadata. Keep budget checks and callbacks outside these
+  adapters so interpreter failures retain their original cause and location.
+  Only successful imports enter the session cache.
 * The [CLI](../cmd/mz/) owns terminal editing, interrupts and local grants.
   Embedders have no dependency on the terminal editor.
 

@@ -63,8 +63,8 @@ func (ev *evaluator) withValue(container, key, value any) any {
 	}
 	object := ev.object(container)
 	name := ev.text(key)
-	if _, exists := object[name]; !exists && len(object) >= ev.MaxCollection {
-		ev.raise(limitError("collection limit exceeded"))
+	if _, exists := object[name]; !exists {
+		ev.checkSize(len(object) + 1)
 	}
 	ev.size(len(object))
 	out := maps.Clone(object)

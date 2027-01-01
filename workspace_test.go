@@ -3,6 +3,7 @@ package mz_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestWorkspaceLimits(t *testing.T) {
 
 type panickingWorkspace struct{ workspace.Memory }
 
-func (*panickingWorkspace) Read(context.Context, string, int) (string, error) {
+func (*panickingWorkspace) Open(context.Context, string, int) (mz.File, error) {
 	panic("sensitive detail")
 }
 
@@ -107,7 +108,7 @@ func TestWorkspacePanic(t *testing.T) {
 	s := mz.New(mz.Config{Workspace: &panickingWorkspace{}}).NewSession()
 	defer s.Close()
 	for _, src := range []string{`(try (fs.read "x") (catch e (str e)))`, `(try (import "x") (catch e (str e)))`} {
-		if got := eval(t, s, src); got != "workspace read panicked" {
+		if got := eval(t, s, src); got != "x: workspace open panicked" {
 			t.Fatal(got)
 		}
 	}
@@ -120,5 +121,35 @@ func TestLoadDepth(t *testing.T) {
 	wantError(t, s, `(run "a")`, "load depth limit")
 	if got := eval(t, s, `(run "b")`); got != int64(42) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestWorkspaceIsolation(t *testing.T) {
+	first := mz.New(mz.Config{Workspace: &workspace.Memory{}})
+	second := mz.New(mz.Config{Workspace: &workspace.Memory{}})
+	if _, err := first.Eval(t.Context(), `(fs.write "note" "private")`); err != nil {
+		t.Fatal(err)
+	}
+	result, err := second.Eval(t.Context(), `(fs.exists "note")`)
+	if err != nil || result.Value != false {
+		t.Fatal(result, err)
+	}
+}
+
+// FileInfo is also supplied by the host. A panic here must neither escape
+// evaluation nor leave the file open.
+type brokenInfo struct{ fs.FileInfo }
+
+func (brokenInfo) Size() int64 { panic("private metadata") }
+
+func TestWorkspaceMetadataPanic(t *testing.T) {
+	for _, op := range []string{"fs.read", "fs.stat", "fs.exists"} {
+		w := newStreamWorkspace(t, "data")
+		w.input.brokenInfo = true
+		rt := mz.New(mz.Config{Workspace: w})
+		result, err := rt.Eval(t.Context(), `(try (`+op+` "input") (catch e (str e)))`)
+		if err != nil || result.Value != "workspace stat panicked" || !w.input.closed {
+			t.Errorf("%s: %v, %v, closed=%t", op, result, err, w.input.closed)
+		}
 	}
 }

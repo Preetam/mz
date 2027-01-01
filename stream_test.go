@@ -3,7 +3,8 @@ package mz_test
 import (
 	"context"
 	"errors"
-	"io"
+	"io/fs"
+
 	"strings"
 	"testing"
 
@@ -29,19 +30,47 @@ func TestLargeCSV(t *testing.T) {
 }
 
 type testStream struct {
-	io.Reader
-	closed   bool
-	closeErr error
+	mz.File
+	closed     bool
+	brokenInfo bool
+	closeErr   error
 }
 
-func (s *testStream) Close() error { s.closed = true; return s.closeErr }
+func (s *testStream) Stat() (fs.FileInfo, error) {
+	info, err := s.File.Stat()
+	if s.brokenInfo {
+		return brokenInfo{info}, err
+	}
+	return info, err
+}
+
+func (s *testStream) Close() error {
+	s.closed = true
+	return errors.Join(s.File.Close(), s.closeErr)
+}
 
 type streamWorkspace struct {
-	mz.Workspace
-	input *testStream
+	workspace.Memory
+	input testStream
 }
 
-func (w streamWorkspace) Open(context.Context, string) (io.ReadCloser, error) { return w.input, nil }
+func newStreamWorkspace(t *testing.T, text string) *streamWorkspace {
+	t.Helper()
+	w := new(streamWorkspace)
+	if err := w.Write(t.Context(), "input", text); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (w *streamWorkspace) Open(ctx context.Context, name string, flags int) (mz.File, error) {
+	f, err := w.Memory.Open(ctx, name, flags)
+	if err != nil {
+		return nil, err
+	}
+	w.input.File = f
+	return &w.input, nil
+}
 
 func TestStreamFailures(t *testing.T) {
 	for _, tc := range []struct {
@@ -59,16 +88,15 @@ func TestStreamFailures(t *testing.T) {
 		{"fs.reduce-lines", strings.Repeat("a\n", 500), "(lambda (n line) (+ n 1))", "step limit", true},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			stream := &testStream{Reader: strings.NewReader(tc.data)}
-			ws := streamWorkspace{&workspace.Memory{}, stream}
+			ws := newStreamWorkspace(t, tc.data)
 			rt := mz.New(mz.Config{Workspace: ws, MaxString: 64, MaxCollection: 16, MaxSteps: 500})
 			src := "(" + tc.op + " \"input\" " + tc.callback + " 0)"
 			if tc.limit {
 				src = "(try " + src + " (catch e nil))"
 			}
 			_, err := rt.Eval(t.Context(), src)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "input: record") || !stream.closed {
-				t.Fatalf("%s: %v, closed %t", src, err, stream.closed)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "input: record") || !ws.input.closed {
+				t.Fatalf("%s: %v, closed %t", src, err, ws.input.closed)
 			}
 		})
 	}
@@ -78,8 +106,9 @@ func TestStreamCleanup(t *testing.T) {
 	for _, cancelDuringRead := range []bool{true, false} {
 		ctx, cancel := context.WithCancel(t.Context())
 		closeErr := errors.New("close failed")
-		stream := &testStream{Reader: strings.NewReader("one\ntwo\n"), closeErr: closeErr}
-		rt := mz.New(mz.Config{Workspace: streamWorkspace{&workspace.Memory{}, stream}})
+		ws := newStreamWorkspace(t, "one\ntwo\n")
+		ws.input.closeErr = closeErr
+		rt := mz.New(mz.Config{Workspace: ws})
 		calls := 0
 		err := rt.Register("accept acc line", "Consume a line.", func(context.Context, []any) (any, error) {
 			calls++
@@ -93,7 +122,7 @@ func TestStreamCleanup(t *testing.T) {
 		}
 		_, err = rt.Eval(ctx, `(fs.reduce-lines "input" accept nil)`)
 		cancel()
-		if !stream.closed || !errors.Is(err, closeErr) || cancelDuringRead && (!errors.Is(err, context.Canceled) || calls != 1) {
+		if !ws.input.closed || !errors.Is(err, closeErr) || cancelDuringRead && (!errors.Is(err, context.Canceled) || calls != 1) {
 			t.Fatal(calls, err)
 		}
 	}
@@ -129,16 +158,18 @@ func TestCSVLimits(t *testing.T) {
 }
 
 func TestWorkspaceDiscovery(t *testing.T) {
-	// A custom workspace that only implements the base interface keeps its
-	// existing access policy. The optional operations must not be synthesized.
-	type basic struct{ mz.Workspace }
-	rt := mz.New(mz.Config{Workspace: basic{&workspace.Memory{}}})
-	r, err := rt.Eval(t.Context(), `(assert (not (contains csv "reduce"))) (pluck (help "fs") "name")`)
+	rt := mz.New(mz.Config{Workspace: &workspace.Memory{}})
+	_, err := rt.Eval(t.Context(), `(assert (contains csv "reduce")) (assert (contains (pluck (help "fs") "name") "fs.copy"))`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := rt.Format(t.Context(), r.Value)
-	if err != nil || names != `["fs.list","fs.read","fs.remove","fs.write"]` {
-		t.Fatal(names, err)
+}
+
+func TestReadAndCloseFailure(t *testing.T) {
+	ws := newStreamWorkspace(t, "invalid UTF-8: \xff")
+	ws.input.closeErr = errors.New("close failed")
+	_, err := mz.New(mz.Config{Workspace: ws}).Eval(t.Context(), `(fs.read "input")`)
+	if !errors.Is(err, ws.input.closeErr) || !strings.Contains(err.Error(), "invalid UTF-8") {
+		t.Fatal(err)
 	}
 }

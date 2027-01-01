@@ -122,6 +122,7 @@ func (ev *evaluator) mapValues(args []any) any {
 	}
 	return out
 }
+
 func (ev *evaluator) keys(args []any) any {
 	o := ev.object(args[0])
 	out := make([]any, 0, len(o))
@@ -143,14 +144,12 @@ func (ev *evaluator) values(args []any) any {
 func (ev *evaluator) merge(a []any) any {
 	o := map[string]any{}
 
-	for _, z := range a {
-		for k, v := range ev.object(z) {
+	for _, arg := range a {
+		for k, v := range ev.object(arg) {
 			ev.str(k)
 			ev.tick(1)
 			o[k] = v
-			if len(o) > ev.MaxCollection {
-				ev.raise(limitError("collection limit exceeded"))
-			}
+			ev.checkSize(len(o))
 		}
 	}
 	return o

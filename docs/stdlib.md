@@ -84,7 +84,7 @@ has four fields and spans two physical lines.
 ```sh
 mkdir data
 awk 'BEGIN { for(i=0;i<1000000;i++) printf "%d,\"West, US\",%d,\"hello\nline\"\r\n",i,i%100 }' > data/ledger.csv
-mz eval --allow-read=data --max-steps=50000000 \
+mz eval --allow-read=data --max-steps=80000000 \
   '(csv.reduce "/data/ledger.csv" (lambda (total row) (+ total (number (get row 2)))) 0)'
 # 49500000
 ```

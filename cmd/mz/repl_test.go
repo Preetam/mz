@@ -37,6 +37,7 @@ func TestPermissions(t *testing.T) {
 		{[]string{"eval", "--allow-write=data", `(fs.remove "data/c")`}, "nil\n", ""},
 		{[]string{"eval", "--bad", "42"}, "", "flag"},
 		{[]string{"eval", "-42"}, "-42\n", ""},
+		{[]string{"eval", "--", "-42"}, "-42\n", ""},
 	} {
 		var out bytes.Buffer
 		err := run(context.Background(), tc.args, strings.NewReader(""), &out, io.Discard)
@@ -45,6 +46,7 @@ func TestPermissions(t *testing.T) {
 		}
 	}
 }
+
 func TestEditor(t *testing.T) {
 	s := mz.New(mz.Config{}).NewSession()
 	defer s.Close()
@@ -66,6 +68,7 @@ func TestEditor(t *testing.T) {
 		t.Fatal("missing mismatch")
 	}
 }
+
 func TestReplCommands(t *testing.T) {
 	var out, diag bytes.Buffer
 	in := strings.NewReader(":help\n(define x 1)\n:vars\n:reset\n:vars\nx\n:quit\n(print 99)\n")

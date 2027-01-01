@@ -57,15 +57,12 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 		if len(children) == 0 {
 			ev.fail("empty call")
 		}
-		if isSpecialForm(children[0].token) {
-			return ev.special(children[0].token, children[1:], env)
-		}
-		return ev.prepareCall(children, env)
+		return ev.application(children, env)
 	case "[":
 		ev.size(len(children))
 		list := make([]any, len(children))
-		for i, y := range children {
-			list[i] = ev.eval(y, env)
+		for i, item := range children {
+			list[i] = ev.eval(item, env)
 		}
 		return list
 	case "{":
@@ -84,7 +81,10 @@ func (ev *evaluator) tailEval(exp expression, env *environment) any {
 	return v
 }
 
-func (ev *evaluator) special(op string, args []expression, env *environment) any {
+// Special forms control evaluation of their arguments. Ordinary calls
+// evaluate every argument before returning a prepared call.
+func (ev *evaluator) application(parts []expression, env *environment) any {
+	op, args := parts[0].token, parts[1:]
 	switch op {
 	case "try":
 		return ev.try(args, env)
@@ -114,24 +114,28 @@ func (ev *evaluator) special(op string, args []expression, env *environment) any
 		}
 		return ev.tailEval(args[2], env)
 	case "cond":
-		for _, clause := range args {
-			if clause.token != "(" || len(clause.children) != 2 {
-				ev.pos = clause.position
-				ev.fail("cond expects (test result) pairs")
-			}
-			test, result := clause.children[0], clause.children[1]
-			if truth(ev.eval(test, env)) {
-				return ev.tailEval(result, env)
-			}
-		}
-		return nil
+		return ev.cond(args, env)
 	case "and", "or":
 		return ev.shortCircuit(op, args, env)
 	case "->":
 		ev.arity(op, len(args), 1, -1)
 		return ev.pipeline(args, env)
 	}
-	panic("unhandled special form: " + op)
+	return ev.prepareCall(parts, env)
+}
+
+func (ev *evaluator) cond(clauses []expression, env *environment) any {
+	for _, clause := range clauses {
+		if clause.token != "(" || len(clause.children) != 2 {
+			ev.pos = clause.position
+			ev.fail("cond expects (test result) pairs")
+		}
+		test, result := clause.children[0], clause.children[1]
+		if truth(ev.eval(test, env)) {
+			return ev.tailEval(result, env)
+		}
+	}
+	return nil
 }
 
 // Each initializer sees the outer scope. Only the body sees the new names.
@@ -158,10 +162,11 @@ func (ev *evaluator) shortCircuit(op string, args []expression, env *environment
 	if len(args) == 0 {
 		return op == "and"
 	}
+	stopOn := op == "or"
 	last := len(args) - 1
 	for _, arg := range args[:last] {
 		value := ev.eval(arg, env)
-		if (op == "and" && !truth(value)) || (op == "or" && truth(value)) {
+		if truth(value) == stopOn {
 			return value
 		}
 	}

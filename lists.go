@@ -50,16 +50,11 @@ func (ev *evaluator) flatten(a []any) any {
 	n := 0
 	for _, x := range xs {
 		if inner, ok := x.([]any); ok {
-			if len(inner) > ev.MaxCollection-n {
-				ev.raise(limitError("collection limit exceeded"))
-			}
 			n += len(inner)
 		} else {
-			if n >= ev.MaxCollection {
-				ev.raise(limitError("collection limit exceeded"))
-			}
 			n++
 		}
+		ev.checkSize(n)
 	}
 	ev.size(n)
 	out := make([]any, 0, n)
@@ -124,6 +119,7 @@ func (ev *evaluator) all(a []any) any {
 	}
 	return true
 }
+
 func (ev *evaluator) take(args []any) any {
 	prefix, _ := ev.splitAt(args[0], args[1])
 	return prefix
@@ -138,11 +134,11 @@ func (ev *evaluator) reduce(args []any) any {
 	f := ev.function(args[1])
 	xs := ev.list(args[0])
 
-	v := args[2]
-	for _, z := range xs {
-		v = ev.invoke(f, v, z)
+	acc := args[2]
+	for _, item := range xs {
+		acc = ev.invoke(f, acc, item)
 	}
-	return v
+	return acc
 }
 
 func (ev *evaluator) indexBy(args []any) any {
@@ -165,10 +161,10 @@ func (ev *evaluator) groupBy(args []any) any {
 	ev.size(len(xs))
 	selector := ev.selector("group-by", args[1])
 	groups := map[string]any{}
-	for i, z := range xs {
-		k := ev.text(selector(i, z))
-		g, _ := groups[k].([]any)
-		groups[k] = append(g, z)
+	for i, item := range xs {
+		key := ev.text(selector(i, item))
+		group, _ := groups[key].([]any)
+		groups[key] = append(group, item)
 	}
 	return groups
 }
@@ -177,9 +173,9 @@ func (ev *evaluator) mapList(args []any) any {
 	f := ev.function(args[1])
 	xs := ev.list(args[0])
 	ev.size(len(xs))
-	out := make([]any, 0, len(xs))
-	for _, item := range xs {
-		out = append(out, ev.invoke(f, item))
+	out := make([]any, len(xs))
+	for i, item := range xs {
+		out[i] = ev.invoke(f, item)
 	}
 	return out
 }
@@ -200,9 +196,9 @@ func (ev *evaluator) filter(args []any) any {
 func (ev *evaluator) pluck(args []any) any {
 	xs := ev.list(args[0])
 	ev.size(len(xs))
-	out := make([]any, 0, len(xs))
-	for _, item := range xs {
-		out = append(out, ev.get(item, args[1]))
+	out := make([]any, len(xs))
+	for i, item := range xs {
+		out[i] = ev.get(item, args[1])
 	}
 	return out
 }
@@ -231,9 +227,7 @@ func (ev *evaluator) integerRange(a []any) any {
 		ev.fail("zero range step")
 	}
 	for i := start; step > 0 && i < end || step < 0 && i > end; {
-		if len(out) >= ev.MaxCollection {
-			ev.raise(limitError("collection limit exceeded"))
-		}
+		ev.checkSize(len(out) + 1)
 		ev.tick(1)
 		out = append(out, i)
 		// Stop if the next step would wrap around the int64 boundary.
@@ -251,11 +245,8 @@ func (ev *evaluator) integerRange(a []any) any {
 func (ev *evaluator) concat(args []any) any {
 	n := 0
 	for _, arg := range args {
-		size := len(ev.list(arg))
-		if size > ev.MaxCollection-n {
-			ev.raise(limitError("collection limit exceeded"))
-		}
-		n += size
+		n += len(ev.list(arg))
+		ev.checkSize(n)
 	}
 	ev.size(n)
 	out := make([]any, 0, n)

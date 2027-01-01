@@ -2,6 +2,7 @@ package mz
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -85,10 +86,22 @@ func (e *Error) addFrame(c tailCall) {
 	e.Trace = append(e.Trace, Frame{name, c.pos.file, c.pos.line, c.pos.col})
 }
 
+// Only suggest a rewrite for one operator between two numeric literals.
+// This runs after lookup fails, so identifiers and parsing are unchanged.
+const decimalLiteral = `[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`
+
+var infixArithmetic = regexp.MustCompile(`^(` + decimalLiteral + `)([-+*/])(` + decimalLiteral + `)$`)
+
 // Suggest a unique catalog spelling one insertion, deletion, replacement
 // or adjacent transposition away. Identifiers are ASCII.
 func (ev *evaluator) undefined(name string) {
-	if len(name) >= 3 && len(name) <= 80 && len(ev.funcs) <= 512 && ev.steps > len(ev.funcs) {
+	if len(name) < 3 || len(name) > 80 {
+		ev.fail("undefined symbol %s", name)
+	}
+	if parts := infixArithmetic.FindStringSubmatch(name); parts != nil {
+		ev.fail("undefined symbol %s (did you mean (%s %s %s)?)", name, parts[2], parts[1], parts[3])
+	}
+	if len(ev.funcs) <= 512 && ev.steps > len(ev.funcs) {
 		ev.tick(len(ev.funcs))
 		hint := ""
 		for candidate := range ev.funcs {

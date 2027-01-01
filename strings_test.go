@@ -7,6 +7,9 @@ func TestTextBuiltins(t *testing.T) {
 	s := rt.NewSession()
 	defer s.Close()
 	for src, want := range map[string]string{
+		`(strings.split "a,,b," ",")`: `["a","","b",""]`,
+		`(strings.split "界é" "")`:     `["界","é"]`,
+		`(strings.split "" "")`:       `[]`,
 		`[(strings.starts-with "é界xyz" "é") (strings.ends-with "é界xyz" "xyz") (strings.index-of "é界é" "é") (strings.index-of "é界é" "界é")]`: `[true,true,0,1]`,
 		`[(strings.index-of "é界" "x") (strings.repeat "界" 3) (strings.repeat "x" 0)]`:                                                      `[null,"界界界",""]`,
 		`(strings.fields " one\t two\nthree ")`:                                      `["one","two","three"]`,
@@ -25,6 +28,7 @@ func TestTextBuiltinLimits(t *testing.T) {
 		{Config{}, `(strings.repeat "ab" -1)`},
 		{Config{MaxString: 5}, `(strings.repeat "界" 2)`},
 		{Config{}, `(strings.repeat "ab" 9223372036854775807)`},
+		{Config{MaxCollection: 2}, `(strings.split "a,b,c" ",")`},
 		{Config{MaxCollection: 2}, `(strings.fields "a b c")`},
 		{Config{MaxCollection: 2}, `(strings.lines "a\nb\nc")`},
 	} {

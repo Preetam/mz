@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	_ "time/tzdata" // Support systems without a zone database.
@@ -36,44 +35,31 @@ type shell struct {
 	interactive bool
 }
 
-// Mount each explicitly granted directory by basename. Only "." mounts
-// at the virtual root. Paths never imply access to a parent directory.
-func mount(dir string) (*os.Root, string, error) {
-	if dir == "" {
-		return nil, "", nil
-	}
-	prefix := filepath.Base(dir)
-	if filepath.Clean(dir) == "." {
-		prefix = ""
-	} else if prefix == ".." || prefix == string(filepath.Separator) {
-		return nil, "", errors.New("use a named directory or .")
-	}
-	root, err := os.OpenRoot(dir)
-	return root, prefix, err
+type command struct {
+	name, argument    string
+	readDir, writeDir string
+	config            mz.Config
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
-	cmd := args[0]
+	cmd, argv := args[0], args[1:]
 	if cmd == "--help" || cmd == "-h" {
 		_, err := fmt.Fprintln(out, usage)
 		return err
 	}
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	flags.SetOutput(diag)
-	steps := flags.Int("max-steps", 0, "evaluation budget (default 1000000)")
-	stringBytes := flags.Int("max-string", 0, "bytes per string or CSV record (default 1048576)")
-	read := flags.String("allow-read", "", "read from a local directory")
-	write := flags.String("allow-write", "", "write and remove files in a local directory")
-	argv := args[1:]
-	// Treat a negative literal as the program, even after permission flags.
-	if cmd == "eval" && len(argv) > 0 {
-		last := argv[len(argv)-1]
-		if len(last) > 1 && last[0] == '-' && last[1] >= '0' && last[1] <= '9' {
-			argv = append(slices.Clone(argv[:len(argv)-1]), "--", last)
-		}
+	c := command{name: cmd}
+	c.config.MaxSource = maxSource
+	flags.IntVar(&c.config.MaxSteps, "max-steps", 0, "evaluation budget (default 1000000)")
+	flags.IntVar(&c.config.MaxString, "max-string", 0, "bytes per string or CSV record (default 1048576)")
+	flags.StringVar(&c.readDir, "allow-read", "", "read from a local directory")
+	flags.StringVar(&c.writeDir, "allow-write", "", "write and remove files in a local directory")
+	if cmd == "eval" {
+		argv = evalArgs(argv)
 	}
 	if err := flags.Parse(argv); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -81,24 +67,50 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 		}
 		return err
 	}
-	if *steps < 0 || *stringBytes < 0 {
+	if c.config.MaxSteps < 0 || c.config.MaxString < 0 {
 		return errors.New("limits must be nonnegative")
 	}
-	args = flags.Args()
-	if !(cmd == "repl" && len(args) == 0 || (cmd == "eval" || cmd == "run") && len(args) == 1) {
+	switch cmd {
+	case "repl":
+		if flags.NArg() != 0 {
+			return errors.New(usage)
+		}
+	case "run", "eval":
+		if flags.NArg() != 1 {
+			return errors.New(usage)
+		}
+	default:
 		return errors.New(usage)
 	}
-	var ws mz.Workspace = &workspace.Memory{}
+	c.argument = flags.Arg(0)
+	return c.execute(ctx, in, out, diag)
+}
+
+// A negative literal is an expression, even after permission flags. Respect
+// an explicit flag terminator and leave the caller's argument slice intact.
+func evalArgs(args []string) []string {
+	if len(args) == 0 || slices.Contains(args, "--") {
+		return args
+	}
+	last := args[len(args)-1]
+	if len(last) > 1 && last[0] == '-' && last[1] >= '0' && last[1] <= '9' {
+		return append(slices.Clone(args[:len(args)-1]), "--", last)
+	}
+	return args
+}
+
+func (c command) execute(ctx context.Context, in io.Reader, out, diag io.Writer) error {
+	c.config.Workspace = &workspace.Memory{}
 	sourcePrefix := ""
-	if *read != "" || *write != "" {
-		reader, rp, err := mount(*read)
+	if c.readDir != "" || c.writeDir != "" {
+		reader, rp, err := mount(c.readDir)
 		if err != nil {
 			return err
 		}
 		if reader != nil {
 			defer reader.Close()
 		}
-		writer, wp, err := mount(*write)
+		writer, wp, err := mount(c.writeDir)
 		if err != nil {
 			return err
 		}
@@ -109,46 +121,32 @@ func run(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) 
 			return errors.New("read and write mounts collide")
 		}
 		sourcePrefix = rp
-		ws = workspace.Directory{Reader: reader, Writer: writer, ReadPrefix: rp, WritePrefix: wp}
+		c.config.Workspace = workspace.Directory{Reader: reader, Writer: writer, ReadPrefix: rp, WritePrefix: wp}
 	}
-	rt := mz.New(mz.Config{MaxSteps: *steps, MaxString: *stringBytes, MaxSource: maxSource, Workspace: ws})
+	rt := mz.New(c.config)
 	sh := shell{rt: rt, session: rt.NewSession(), out: out, diag: diag}
 	defer func() { sh.session.Close() }()
-	switch cmd {
+	switch c.name {
 	case "eval":
-		return sh.eval(ctx, "", args[0])
+		return sh.eval(ctx, "", c.argument)
 	case "run":
-		f, err := os.Open(args[0])
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		data, err := io.ReadAll(io.LimitReader(f, maxSource+1))
-		if err != nil {
-			return err
-		}
-		// Reading the entry script grants no access to its siblings.
-		name := filepath.Base(args[0])
-		if *read != "" {
-			dir, _ := filepath.Abs(*read)
-			file, _ := filepath.Abs(args[0])
-			if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
-				name = filepath.ToSlash(filepath.Join(sourcePrefix, rel))
-			}
-		}
-		return sh.eval(ctx, name, string(data))
+		return sh.runScript(ctx, c.argument, c.readDir, sourcePrefix)
 	default:
 		return sh.repl(ctx, in)
 	}
 }
 
-func sameDirectory(a, b *os.Root) bool {
-	x, err := a.Stat(".")
+func (sh *shell) runScript(ctx context.Context, filename, readDir, prefix string) error {
+	f, err := os.Open(filename)
 	if err != nil {
-		return false
+		return err
 	}
-	y, err := b.Stat(".")
-	return err == nil && os.SameFile(x, y)
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSource+1))
+	if err != nil {
+		return err
+	}
+	return sh.eval(ctx, scriptName(filename, readDir, prefix), string(data))
 }
 
 func (sh *shell) eval(parent context.Context, name, src string) error {
@@ -159,17 +157,7 @@ func (sh *shell) eval(parent context.Context, name, src string) error {
 		return e
 	}
 	if err != nil {
-		var loc *mz.Error
-		if errors.As(err, &loc) && !loc.Incomplete && loc.File == name && loc.Line > 0 && loc.Column > 0 {
-			n := loc.Line
-			for line := range strings.SplitSeq(src, "\n") {
-				if n == 1 && loc.Column <= len(line)+1 {
-					return fmt.Errorf("%w\n%s\n%s^", err, line, strings.Repeat(" ", loc.Column-1))
-				}
-				n--
-			}
-		}
-		return err
+		return sourceError(err, name, src)
 	}
 	display, err := sh.rt.Format(ctx, r.Value)
 	if err != nil {
@@ -182,5 +170,23 @@ func (sh *shell) eval(parent context.Context, name, src string) error {
 		}
 	}
 	_, err = fmt.Fprintln(sh.out, display)
+	return err
+}
+
+func sourceError(err error, name, src string) error {
+	var loc *mz.Error
+	if !errors.As(err, &loc) || loc.Incomplete || loc.File != name || loc.Line < 1 || loc.Column < 1 {
+		return err
+	}
+	lineNumber := 0
+	for line := range strings.SplitSeq(src, "\n") {
+		lineNumber++
+		if lineNumber == loc.Line {
+			if loc.Column > len(line)+1 {
+				return err
+			}
+			return fmt.Errorf("%w\n%s\n%s^", err, line, strings.Repeat(" ", loc.Column-1))
+		}
+	}
 	return err
 }

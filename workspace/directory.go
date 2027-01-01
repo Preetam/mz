@@ -40,48 +40,27 @@ func resolve(ctx context.Context, root *os.Root, prefix, name string) (string, e
 	return filepath.Localize(name)
 }
 
-func (d Directory) Open(ctx context.Context, name string) (io.ReadCloser, error) {
-	p, err := resolve(ctx, d.Reader, d.ReadPrefix, name)
-	if err != nil {
-		return nil, err
-	}
-	stat, err := d.Reader.Stat(p)
-	if err != nil {
-		return nil, err
-	}
-	if !stat.Mode().IsRegular() {
+// Open returns an ordinary *os.File. Only the three workspace modes are valid.
+func (d Directory) Open(ctx context.Context, name string, flags int) (mz.File, error) {
+	switch flags {
+	case os.O_RDONLY:
+		return d.openReader(ctx, name, false)
+	case mz.CreateFile, mz.AppendFile:
+		p, err := d.target(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		return d.Writer.OpenFile(p, flags, 0600)
+	default:
 		return nil, fs.ErrInvalid
 	}
-	f, err := d.Reader.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	// Do not chase new data when a callback appends to the input.
-	return struct {
-		io.Reader
-		io.Closer
-	}{io.LimitReader(f, stat.Size()), f}, nil
 }
 
-func (d Directory) Read(ctx context.Context, name string, maxBytes int) (string, error) {
-	f, err := d.Open(ctx, name)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
-	if len(b) > maxBytes {
-		return "", mz.ErrWorkspaceLimit
-	}
-	return string(b), err
-}
-
-func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if name == "." && d.Reader != nil && d.ReadPrefix != "" {
-		return []string{d.ReadPrefix}, nil
+// Reject devices and pipes before opening them. Directory handles are used
+// for metadata and listing only.
+func (d Directory) openReader(ctx context.Context, name string, directoryOnly bool) (*os.File, error) {
+	if name == "." && d.ReadPrefix != "" {
+		name = d.ReadPrefix
 	}
 	p, err := resolve(ctx, d.Reader, d.ReadPrefix, name)
 	if err != nil {
@@ -91,10 +70,20 @@ func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]str
 	if err != nil {
 		return nil, err
 	}
-	if !st.IsDir() {
+	if !st.IsDir() && (directoryOnly || !st.Mode().IsRegular()) {
 		return nil, fs.ErrInvalid
 	}
-	f, err := d.Reader.Open(p)
+	return d.Reader.Open(p)
+}
+
+func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if name == "." && d.Reader != nil && d.ReadPrefix != "" {
+		return []string{d.ReadPrefix}, nil
+	}
+	f, err := d.openReader(ctx, name, true)
 	if err != nil {
 		return nil, err
 	}
@@ -109,59 +98,52 @@ func (d Directory) List(ctx context.Context, name string, maxEntries int) ([]str
 	return names, err
 }
 
-func (d Directory) Write(ctx context.Context, name, text string) error {
-	return d.write(ctx, name, text, os.O_TRUNC)
-}
-
-func (d Directory) Append(ctx context.Context, name, text string) error {
-	return d.write(ctx, name, text, os.O_APPEND)
-}
-
-func (d Directory) write(ctx context.Context, name, text string, mode int) error {
+func (d Directory) target(ctx context.Context, name string) (string, error) {
 	p, err := resolve(ctx, d.Writer, d.WritePrefix, name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	st, err := d.Writer.Lstat(p)
 	if err == nil && !st.Mode().IsRegular() {
-		return fs.ErrInvalid
+		return "", fs.ErrInvalid
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	// Create missing parents under the write grant, never through os.MkdirAll.
 	if errors.Is(err, fs.ErrNotExist) {
-		for i, r := range p {
-			if r != filepath.Separator {
-				continue
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := d.Writer.Mkdir(p[:i], 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-				return err
-			}
-		}
+		err = d.Writer.MkdirAll(filepath.Dir(p), 0700)
 	}
-	f, err := d.Writer.OpenFile(p, os.O_WRONLY|os.O_CREATE|mode, 0600)
+	return p, err
+}
+
+func (d Directory) Rename(ctx context.Context, from, to string) error {
+	p, err := d.source(ctx, from)
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(text)
-	return errors.Join(err, f.Close())
+	q, err := d.target(ctx, to)
+	if err != nil {
+		return err
+	}
+	return d.Writer.Rename(p, q)
 }
 
 func (d Directory) Remove(ctx context.Context, name string) error {
-	p, err := resolve(ctx, d.Writer, d.WritePrefix, name)
+	p, err := d.source(ctx, name)
 	if err != nil {
 		return err
+	}
+	return d.Writer.Remove(p)
+}
+
+func (d Directory) source(ctx context.Context, name string) (string, error) {
+	p, err := resolve(ctx, d.Writer, d.WritePrefix, name)
+	if err != nil {
+		return "", err
 	}
 	st, err := d.Writer.Lstat(p)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !st.Mode().IsRegular() {
-		return fs.ErrInvalid
+		return "", fs.ErrInvalid
 	}
-	return d.Writer.Remove(p)
+	return p, nil
 }

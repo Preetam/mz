@@ -3,7 +3,7 @@
 Mazaa is an embeddable computational environment for AI agents. A Go host
 can expose one tool, `mz.eval(source)`, and register capabilities as Lisp
 functions. An agent can reuse data and programs across calls to that tool.
-The runtime uses only the Go standard library. Build with Go 1.24 or later.
+The runtime uses only the Go standard library. Build with Go 1.25 or later.
 Only the CLI uses a third-party terminal editor (readline).
 
 [Language specification](docs/language.md) · [Embedding](docs/embedding.md) ·
@@ -12,7 +12,7 @@ Only the CLI uses a third-party terminal editor (readline).
 
 ## Try it
 
-Try the latest tagged release with Go 1.24 or later.
+Try the latest tagged release with Go 1.25 or later.
 
 ```sh
 go run github.com/Preetam/mz/cmd/mz@latest repl
@@ -56,11 +56,13 @@ contains a worked pipeline, discovery calls and advice on avoiding duplicate eff
 Run `(examples)` to list the bundled programs. `(examples "analysis")`
 returns source text without executing it. A host can use `mz.Examples()`
 to get a copy of the same name-to-source map for its tool description.
-The workspace and scripts examples require a writable workspace.
+The notes, observations, workspace and scripts examples write files. Try them in a scratch workspace.
 The CLI bundles the programs. The [CSV report](#processing-large-files) needs input files.
 
 | Example | What it teaches |
 | --- | --- |
+| [notes](examples/notes.mz) | Back up a task list and archive completed work |
+| [observations](examples/observations.mz) | Append JSON Lines and total saved observations |
 | [settings](examples/settings.mz) | Recover from a missing file and preserve permission and JSON errors |
 | [workspace](examples/workspace.mz) | Stream CSV exports into a report with separate read and write grants |
 | [scripts](examples/scripts.mz) | Load a module and run a script in the caller’s scope |
@@ -100,7 +102,7 @@ Reading the entry script with `mz run` grants no additional file access.
 Directory mounts use Go's `os.Root` to prevent paths or symlinks escaping a
 grant. Use dedicated directories of regular files. Avoid devices, sensitive
 hard links, bind mounts and directories writable by untrusted processes.
-Writes replace file contents directly. Writes and appends create missing
+Writes and appends create missing
 parents inside the grant. The mount itself must already exist.
 
 ## Workspaces and modules
@@ -165,7 +167,7 @@ cat reports/sales/summary.json
 
 The report validates each header, uses integer cents and writes once after
 all inputs pass. A bad amount gives the filename and record number. Previous
-writes survive later failures. File replacement is not atomic.
+writes survive later failures. See [file operations](#file-operations) for replacement guarantees.
 
 ```lisp
 ; Count failed requests without building a list of events.
@@ -176,15 +178,56 @@ writes survive later failures. File replacement is not atomic.
 ```
 
 Streaming keeps the per-string and per-collection limits. Total work still
-counts. For larger jobs, set `--max-steps=50000000` after the CLI command or
+counts. For larger jobs, set `--max-steps=80000000` after the CLI command or
 set `Config.MaxSteps`. Use `--max-string=N` or `Config.MaxString` for wider
 records. N is in bytes. See [data processing limits](docs/stdlib.md).
 
-Both supplied backends support streaming and `(fs.append path text)`.
-Custom workspaces opt in with `mz.WorkspaceOpener` and `mz.WorkspaceAppender`.
-Enforce the same grants in Open and Append as in Read and Write, including
-when embedding an existing backend. Check `(help "fs")` and `(help "csv")`
-for available operations. The host can still deny individual paths.
+## File operations
+
+Paths resolve relative to the current script. A leading slash starts at the
+workspace root. Use `(help "fs")` for signatures.
+
+| Operation | Behavior |
+| --- | --- |
+| `fs.list`, `fs.stat`, `fs.exists` | Sorted child names, metadata (`name`, byte `size`, `dir`), or presence. Permission errors propagate. |
+| `fs.read`, `fs.write`, `fs.append` | Read or replace UTF-8 text, or append verbatim. Include your own newline. |
+| `fs.copy`, `fs.rename`, `fs.remove` | Copy or move a file over the destination, or delete a file. |
+| `fs.lines`, `fs.reduce-lines` | Visit each line for effects or fold lines into a result. |
+| `fs.search`, `fs.replace` | Find one-based line numbers containing literal text, or replace all non-overlapping matches and return the count. |
+| `fs.read-at`, `fs.write-at` | Read up to a byte count or overwrite bytes at a zero-based offset. Use UTF-8 boundaries. |
+
+```lisp
+(fs.write "notes/tasks" "buy milk\ncall Sam\n")
+(fs.search "notes/tasks" "Sam")        ; [2]
+(fs.replace "notes/tasks" "Sam" "Jo")  ; 1
+(fs.read-at "notes/tasks" 9 7)         ; "call Jo"
+```
+
+Reads at or beyond EOF return an empty string. Offset writes require an
+existing file and can extend it from any position through EOF. They stream
+a replacement, so changing one byte costs a full file copy. Search bounds
+each line by MaxString and the result by MaxCollection.
+
+Write, copy, replace and offset writes stage a sibling file, close it,
+then rename it over the target. Failures before publication leave the old
+file intact. Temporary file cleanup is best effort. Local replacements
+create a new file with mode 0600 subject to umask. Atomic visibility depends
+on the backend and platform. There is no crash durability guarantee or
+writer locking. Appends go directly to the file and can partially succeed.
+
+### Custom workspaces in v0.3
+
+The [Workspace interface](workspace.go) now requires Open, List, Rename and
+Remove. Replace the old Read, Write, Append and optional streaming methods
+with Open returning an `mz.File` (`*os.File` works). Handle `os.O_RDONLY`
+for files and directories, `mz.CreateFile` for exclusive creation and
+`mz.AppendFile` for append or create. Supply accurate file sizes. Reads
+stop at the original size even when a callback appends more data.
+
+Check both names on rename, including the final destination of staged writes.
+Enforce limits on listings and storage, honor cancellation during blocking
+I/O and reject unsupported modes. The host owns the workspace and its lifetime.
+Memory directories disappear when empty. Local directories persist.
 
 ## Errors and cleanup
 
@@ -216,7 +259,7 @@ single cause or nil. Use `str` for display. Errors cannot be serialized to JSON.
 A host can expose an identity with `rt.RegisterError("http.timeout", timeout)`
 and return a Go error wrapping that sentinel. Only return errors whose
 messages and causes are safe for programs to inspect. A configured workspace
-provides `fs.not-found` and `fs.permission`. Cancellation, deadlines and
+provides `fs.not-exist` (also `fs.not-found`), `fs.exist` and `fs.permission`. Cancellation, deadlines and
 interpreter limits bypass catch. Syntax errors in a submission are reported
 before execution.
 
@@ -356,7 +399,7 @@ produce an error. For example, `(pluck (help "json") "name")` returns
 | String matching | `strings.starts-with` `strings.ends-with` `strings.trim-prefix` `strings.trim-suffix` `strings.index-of` |
 | Errors | `errors.new` `errors.is` `errors.wrap` `errors.unwrap` |
 | CSV | `csv.parse` `csv.stringify` |
-| Workspace (optional) | `fs.list` `fs.read` `fs.write` `fs.remove` `fs.append` `fs.reduce-lines` `csv.reduce` |
+| Workspace (optional) | [`fs.*`](#file-operations) `csv.reduce` |
 | Resources | `session.resources` `resource.close` |
 | Diagnostics | `session.vars` `help` `examples` `source` `print` `assert` `error` |
 
@@ -481,8 +524,8 @@ Each file runs as a standalone program with a fresh memory workspace and
 must finish with a passing assertion.
 
 [CI](.github/workflows/ci.yml) checks pull requests and pushes to main on
-Go 1.24 and stable. It builds the CLI with CGO disabled, runs tests with
-coverage and runs vet. Formatting uses Go 1.24 to keep the style consistent
+Go 1.25 and stable. It builds the CLI with CGO disabled, runs tests with
+coverage and runs vet. Formatting uses Go 1.25 to keep the style consistent
 across releases. Stable also checks races and runs the parser fuzzer.
 When adding a program to `examples/`, add its expected result to
 `examples_test.go`. Each program runs in a fresh session.
